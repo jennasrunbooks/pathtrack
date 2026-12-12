@@ -1,0 +1,41 @@
+# Decisions
+
+Dated record of PathTrack decisions. Newest at the bottom.
+
+## 2026-12-11: GO on PathTrack (plan line 1)
+
+**Decision:** build the capstone on M-Lab ndt7 download tests, reading the snapshot series from `measurement-lab.ndt.ndt7`. Target Capstone 1 (Jan 4, 2027); Capstone 2 (Jan 18) is the fallback.
+
+**Evidence** (`spike/`, 1,000 tests from 2025-06-01):
+- Access works with Jenna's personal account (M-Lab Discuss); queries bill to `measurement-lab`; no billing account on our side.
+- One day of the needed columns scans 39.8 GB (0.36% of the 10 TiB daily quota).
+- Median 17 snapshots per test, median gap 299 ms; 55% of tests have ≥ 3 snapshots before 1 s.
+- "Throughput so far" baseline: median relative error 48% / 25% / 16% at T = 1 / 2 / 3 s.
+- 42.5% of tests are shorter than 9 s; only 50 of 425 were 250 MB early exits.
+
+**Consequences:**
+- Use `ndt7`, not `tcpinfo`: M-Lab's ETL keeps only every 10th snapshot in `tcpinfo`.
+- Model the raw, unevenly spaced snapshots with Δt as an input; no fixed resampling grid.
+- Keep full-length tests and early exits; drop other short tests (no real final throughput).
+- T = 1 s is the headline; T = 2 s the trade-off point. T = 0.5 s dropped (too few snapshots).
+- Work through the holidays; no holiday break.
+
+## 2026-12-11: Spec open questions answered
+
+- **Data window:** Nov 2–29, 2026. Superseded Dec 12 (below).
+- **Served model:** whichever model has the lowest validation MdRE at T = 1 s (T = 2 s as tie-break), neural network or not. Exported to ONNX either way.
+- **SageMaker:** Could-tier. After submission, or before it only if every Must and Should line is done with time to spare.
+- **Name:** PathTrack, to fit the *Track suite (ConsoleTrack, FaultTrack).
+
+## 2026-12-12: Data window a week earlier, region, custom domain
+
+- **Data window:** Oct 26–Nov 22, 2026 (train Oct 26–Nov 8, validation Nov 9–15, test Nov 16–22). Moved a week earlier so Thanksgiving week (Nov 23–29; Thanksgiving Nov 26) isn't the test set: US home, travel and mobile traffic shifts that week, and a worse test score couldn't be told apart from a holiday effect. Considered keeping Nov 23–29 as an extra stress set; not taken.
+- **AWS region:** `us-east-1`. CloudFront only accepts ACM certificates from `us-east-1`, so the Lambda lives there too: one region, one provider. No course requirement on region.
+- **Custom domain:** `pathtrack.jennasrunbooks.com`, via ACM + CloudFront in front of the Lambda Function URL, DNS at Namecheap. Should tier in plan line 12; the raw Function URL stays the Must-tier test URL and fallback.
+- **Function URL auth stays `NONE`.** Origin Access Control would force a signed payload hash on every `POST /predict` and break the plain `curl` demo. Reserved concurrency 5 caps the cost of bypassing CloudFront. Logged as an accepted gap.
+
+## 2026-12-12: Plain Helm, no Helmfile
+
+- **Decision:** deploy to kind with plain Helm: `make deploy-kind` installs three pinned releases (metrics-server, kube-prometheus-stack, the `pathtrack` chart).
+- **Why:** one environment and three releases don't need Helmfile. It's one less tool for the agents, CI and the Mac host, and plan line 13 is the first thing cut if time runs short. Helmfile can come back if the Could-tier EKS deploy or a fuller observability stack (Loki, Tempo) is added later.
+- **Also added:** metrics-server, which kind doesn't ship and the HPA needs (with `--kubelet-insecure-tls` on kind).
