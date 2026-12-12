@@ -113,7 +113,7 @@ Run everything from the repo root inside the devcontainer. Prefer `make` targets
 | Train + export the final model | `make train` (`uv run python train.py`) |
 | Re-run the notebook top to bottom | `uv run jupyter nbconvert --to notebook --execute --inplace notebook.ipynb` |
 | Serve locally | `make serve` (`uv run uvicorn predict:app --port 8080`) |
-| Terraform checks (no credentials) | `make tf-check` (`terraform fmt -check -recursive terraform` and `terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate`) |
+| Terraform checks (no credentials) | `make tf-check` (`terraform fmt -check -recursive terraform`, `terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate`, and `tflint --chdir=terraform --init && tflint --chdir=terraform`) |
 | Helm checks (no cluster) | `make helm-lint` (`helm lint helm/charts/pathtrack` and `helm template helm/charts/pathtrack`) |
 | Add a dependency | `uv add <pkg>` (runtime) · `uv add --group train <pkg>` · `uv add --dev <pkg>` |
 
@@ -217,6 +217,7 @@ These are enforced by the devcontainer (no Docker, no cloud credentials), the ag
 - The Lambda Function URL uses auth `NONE` with reserved concurrency 5 (spec Section 6). Don't add API Gateway, and don't add Origin Access Control to the Function URL (it breaks unsigned `POST /predict`).
 - CloudFront (Should): caching off for `/predict*`, `/healthz`, `/docs` and `/metrics`; all HTTP methods allowed. DNS records live at Namecheap and are added by the maintainer, so Terraform outputs the CNAMEs to add rather than managing DNS.
 - Don't commit a backend with credentials. `terraform validate` must pass with `-backend=false`.
+- tflint runs with the AWS ruleset, configured in `terraform/.tflint.hcl` with the plugin version pinned. `make tf-check` must show no tflint errors. `tflint --init` downloads that pinned plugin; that's the one allowed exception to hard rule 10, and only through `make tf-check`.
 
 **Helm (`helm/`, Should)**
 - One chart, `helm/charts/pathtrack`, with Deployment, Service, HPA, readiness and liveness probes on `/healthz`, and requests and limits set.
