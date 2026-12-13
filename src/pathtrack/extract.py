@@ -216,11 +216,17 @@ def extract_day(
 
     cmd = bq_query_command(day=day, per_day=per_day, max_bytes=max_bytes, dry_run=False)
     stdout = _run_bq(cmd, sql)
-    rows = _parse_json(stdout, f"{day} query")
-    if not isinstance(rows, list):
-        raise ExtractError(f"{day} query: expected a JSON array of rows")
-
     raw_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        rows = _parse_json(stdout, f"{day} query")
+        if not isinstance(rows, list):
+            raise ExtractError(f"{day} query: expected a JSON array of rows")
+    except ExtractError:
+        # The query was billed: keep its output to inspect, under a name that
+        # doesn't count as a finished day.
+        _write_atomic(raw_dir / f"{day.isoformat()}.json.unparsed", stdout)
+        raise
+
     meta = {"day": day.isoformat(), "bytes_processed": scanned, "per_day": per_day}
     _write_atomic(meta_path, json.dumps(meta) + "\n")
     _write_atomic(raw_path, stdout)

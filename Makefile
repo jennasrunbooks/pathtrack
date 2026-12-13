@@ -35,8 +35,8 @@ lint: ## Ruff lint + format check
 typecheck: ## basedpyright (reads [tool.pyright])
 	uv run basedpyright
 
-test: ## Unit tests
-	uv run pytest
+test: ## Unit tests (needs the train group: pyarrow)
+	uv run --group train pytest
 
 tf-check: ## Terraform fmt, validate and tflint (no credentials, no plan)
 	@if [ ! -d $(TF_DIR) ]; then \

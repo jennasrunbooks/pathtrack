@@ -39,7 +39,7 @@ From the feasibility sample (spec §3.4); applied in `sql/extract.sql` and `src/
 
 ## Sampling
 
-A deterministic hash sample per day: after the filters, `ORDER BY FARM_FINGERPRINT(id) LIMIT @per_day`, with `@per_day` = 4,000 by default, so each day keeps exactly 4,000 tests (about 110k in total). The same day and limit always give the same tests.
+A deterministic hash sample per day: after the filters, `ORDER BY FARM_FINGERPRINT(id) LIMIT @per_day`, with `@per_day` = 4,000 by default, so each day keeps exactly 4,000 tests (about 110k in total). The same day and limit always give the same tests, as long as M-Lab doesn't reprocess that day's partition.
 
 ## Units
 
@@ -81,7 +81,7 @@ Units are M-Lab's, as extracted; `src/pathtrack/data.py` converts them. `Bps` me
 | `a_loss_rate` | float | `a.LossRate` | fraction; end of test, EDA only (leaks) |
 | `asn` | int, nullable | `client.Network.ASNumber` | ASN hold-out; not a feature |
 | `country` | string, nullable | `client.Geo.CountryCode` | ISO 3166-1 alpha-2 |
-| `n_meas` | int | count of `ServerMeasurements` | whole test; EDA only |
+| `n_meas` | int | count of `ServerMeasurements` with an `ElapsedTime` | whole test; EDA only |
 | `n_snap_3s` | int | computed | snapshots kept (first 3 s) |
 | `final_elapsed_us` | int | last `TCPInfo.ElapsedTime` | µs; test-length filter only (leaks) |
 | `final_bytes_acked` | int | last `TCPInfo.BytesAcked` | bytes; test-length filter only (leaks) |

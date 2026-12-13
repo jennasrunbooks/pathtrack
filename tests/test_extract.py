@@ -83,6 +83,8 @@ def test_built_command_has_project_dialect_and_byte_cap(dry_run: bool) -> None:
     assert "--parameter=day:DATE:2026-10-26" in cmd
     assert "--parameter=per_day:INT64:4000" in cmd
     assert ("--dry_run" in cmd) is dry_run
+    # bq prints only 100 rows unless told otherwise.
+    assert ("--max_rows=4000" in cmd) is not dry_run
     assert not any("destination" in arg for arg in cmd)
 
 
@@ -160,6 +162,17 @@ def test_failed_query_leaves_no_raw_file(
     monkeypatch.setattr(extract.subprocess, "run", failing)
     with pytest.raises(extract.ExtractError, match="Access Denied"):
         _run(tmp_path, "2026-10-26", "2026-10-26")
+    assert not (tmp_path / "raw" / "2026-10-26.json").exists()
+
+
+def test_unparsable_output_is_kept_but_not_resumed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake = FakeBq(rows_json="Waiting on bqjob_1 ... (0s)\n[]")
+    monkeypatch.setattr(extract.subprocess, "run", fake)
+    with pytest.raises(extract.ExtractError, match="isn't JSON"):
+        _run(tmp_path, "2026-10-26", "2026-10-26")
+    assert (tmp_path / "raw" / "2026-10-26.json.unparsed").exists()
     assert not (tmp_path / "raw" / "2026-10-26.json").exists()
 
 
