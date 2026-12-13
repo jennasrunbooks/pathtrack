@@ -1,0 +1,99 @@
+# Permissions
+
+Who and what can do what in PathTrack, the controls that enforce it, and the gaps we accept on purpose. Roles and the issue → PR flow are in [agent-team.md](agent-team.md); the rules agents follow are in [AGENTS.md](../AGENTS.md).
+
+> Controls marked **(pending)** are planned but not in place yet; the note says which issue adds them.
+
+## Actors
+
+| Actor | Identity | Can | Can't |
+|---|---|---|---|
+| **Maintainer** (Jenna) | GitHub admin on `jennasrunbooks/pathtrack`; Google account in M-Lab Discuss; AWS account | Merge PRs; edit `.github/`, `.claude/` and the spec; run `make extract`, image builds and pushes, `terraform apply`, kind and Helm; create the submission tag | (nothing technically; by convention, code changes still go through a PR and CI) |
+| **Implementer agents** | Claude Code in the devcontainer, as machine user `jksprattler-agent` | Push branches, open PRs, comment on and edit issues, write Terraform, Helm and Dockerfiles | Merge; push to `main`; edit `.github/`, `.claude/` or the spec; query BigQuery; use Docker; reach AWS or a cluster; create tags or releases |
+| **QA reviewer** | Claude Code subagent (`.claude/agents/qa-reviewer.md`) | Read files and run checks (`git`, `make`, `uv run`, `gh … view`) | Edit, commit, push, approve |
+| **Planner** | Claude in a claude.ai project | Draft the spec and issues; review PR content that Jenna shares | Touch the repo, run queries, apply infrastructure |
+| **CI** | GitHub Actions in this repo | Lint, test, build the image (no push), validate Terraform and Helm | Deploy; reach AWS or BigQuery |
+| **Public** | anyone | Call the service's public endpoints; read the repo | Anything else |
+
+## Accepted gaps
+
+Risks we know about and accept, with what limits each one.
+
+| Gap | Why we accept it | What limits it |
+|---|---|---|
+| **The Lambda Function URL is reachable without CloudFront.** Auth is `NONE` | Restricting it to CloudFront (Origin Access Control + IAM auth) would need a signed payload hash on every `POST /predict` and break the plain `curl` demo | Reserved concurrency 5 caps cost; $10/month budget alert; the service holds no secrets or user data (decision of 2026-12-12) |
+| **The devcontainer has open outbound network access** | `uv` needs PyPI and the PyTorch CPU index; `tflint --init` downloads its pinned AWS ruleset | No credentials in the container besides the repo-scoped GitHub token; rootless, all capabilities dropped; AGENTS.md forbids running downloaded binaries (hard rule 10) |
+| **Agents can push to any branch except `main`** | The fine-grained token can't be scoped per branch, and each agent needs its own working branches | The `main` ruleset (see [GitHub settings](#github-settings)): every change reaches `main` only through an approved PR that Jenna merges |
+| **The maintainer can push directly to `main`** | Admin access, kept for docs and small fixes | Code changes go through a PR and CI by convention |
+| **Claude Code guards are best effort** | Hooks and deny rules match command text, not intent | The real limits are credentials and permissions: the agent has no Google, AWS or cluster credentials and no Docker, so a missed match still can't reach them |
+
+## Development-time agent
+
+**Container.** The devcontainer (`.devcontainer/`) runs as the non-root `vscode` user with `--cap-drop=ALL` and `--security-opt=no-new-privileges`. Only the clone's folder is mounted. It has no Docker and no Google, AWS, registry or cluster credentials.
+
+**GitHub token.** A fine-grained personal access token for `jksprattler-agent`, scoped to this repository only:
+
+| Permission | Access |
+|---|---|
+| Contents | read and write |
+| Pull requests | read and write |
+| Issues | read and write |
+| Metadata | read |
+| Workflows | **none**, so pushes that change `.github/workflows/` are rejected |
+| Administration | **none**, so the agent can't change settings or branch protection |
+
+The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_AUTHOR_*`); nothing is stored in the repo.
+
+**Claude Code settings (`.claude/settings.json`, human-owned).**
+
+- **Deny rules:** force pushes, `git rebase`, `git tag`, `gh release`, `gh pr merge`; `bq`, `gcloud`, `gsutil`, `aws`; `terraform plan/apply/destroy/import/state`; `kubectl`, `kind`, `helm install/upgrade/uninstall`; `docker`, `podman`; `make extract`; `pip`, `pip3`, `uv pip`. Reading `.env` and `.env.*`; editing `.github/`, `.claude/` and `product-spec.md`.
+- **Hooks:**
+  - `guard_bash.py` blocks the same commands when they're wrapped in a compound command.
+  - `guard_splits.py` blocks random or k-fold splitters outside `src/pathtrack/evaluation.py`.
+  - `lint_edited.py` runs ruff on each edited Python file or notebook.
+  - `session_brief.py` and `issue_context.py` add the plan and the issue's text to the agent's context.
+
+## GitHub settings
+
+- **`main`:** protected by a repository ruleset:
+  - changes only through a pull request, with 1 approving review; the last push must be approved, stale approvals are dismissed on push, and review threads must be resolved
+  - the approval must come from a code owner: the maintainer, listed in `.github/CODEOWNERS`
+  - the `ci-ok` status check must pass
+  - no force pushes, no deletion, linear history
+- **Merges:** squash only (the only merge method the ruleset allows); only the maintainer merges.
+- **Tags and releases:** only the maintainer creates them; `capstone1-submission` marks the graded commit.
+- **Dependabot:** version updates for uv, GitHub Actions, Docker and Terraform. **(pending, issue #2)**
+
+## CI
+
+**(pending, issue #2)** `.github/workflows/ci.yaml` runs path-aware jobs (lint, test, docker, terraform, helm) on pull requests and on pushes to `main`. Intended permissions:
+
+- `contents: read` only.
+- No repository secrets and no cloud credentials: the image is built but never pushed, and Terraform runs `validate` and `tflint` only (`init -backend=false`, no plan).
+- `ci-ok` is the only required check; it also fails on the `do-not-merge` label.
+
+## Runtime
+
+**(pending, plan lines 10–11)**
+
+- **Image:** one container image runs FastAPI + ONNX Runtime with the runtime dependency group only (no torch, xgboost, scikit-learn, pandas or mlflow).
+- **Port:** listens on `$PORT` (default 8080).
+- **Secrets:** none; the service holds no user data.
+- **Endpoints:** all public and unauthenticated (`/predict`, `/predict/example/{name}`, `/`, `/healthz`, `/metrics`, `/docs`).
+
+## Hosting
+
+**(pending, plan lines 12–13)** All AWS resources are in `us-east-1`, created by Terraform that the maintainer applies from the host.
+
+- **Lambda:** the container image from a `pt-` ECR repository, 512 MB, Function URL with auth `NONE`, reserved concurrency 5, 7-day log retention.
+- **CloudFront + ACM (Should):** `pathtrack.jennasrunbooks.com`, all HTTP methods allowed, caching off for `/predict*`, `/healthz`, `/docs` and `/metrics`. DNS is at Namecheap, maintained by hand.
+- **Cost:** a $10/month budget with an email alert at 50%; every resource tagged `project = "pathtrack"` and `managed-by = "terraform"`.
+- **State:** Terraform state and `*.tfvars` are never committed.
+- **kind (Should):** runs locally on the maintainer's machine only, with nothing exposed publicly.
+
+## Data
+
+- **Source:** public M-Lab NDT data (CC0 1.0), queried in the `measurement-lab` project, which pays for the queries. The maintainer has no GCP billing account.
+- **Who queries:** only the maintainer, through `make extract`, from the host. It dry-runs first, sets a byte cap and writes local files, never BigQuery tables.
+- **What's committed:** the filtered Parquet, `SHA256SUMS`, `ATTRIBUTION.md`, `examples/*.json`, small test fixtures and the go/no-go sample in `spike/`. Never `data/raw/`.
+- **Personal data:** the extract's field list (spec §3.3) has no client IP addresses; ASN and country code are the only network identifiers kept.

@@ -1,0 +1,87 @@
+[project]
+name = "pathtrack"
+dynamic = ["version"]
+description = "Predict an ndt7 speed test's final throughput from its first seconds (ML Zoomcamp 2026 capstone)."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.168.0",
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
+    "prometheus-client>=0.26.0",
+    "pydantic>=2.14.4",
+    "uvicorn>=0.56.0",
+]
+
+[dependency-groups]
+train = [
+    "mlflow>=3.18.1",
+    "onnx>=1.23.2",
+    "onnxmltools>=1.17.0",
+    "pandas>=3.1.2",
+    "pyarrow>=26.0.1",
+    "scikit-learn>=1.10.0",
+    "torch>=2.15.0",
+    "xgboost>=3.4.1",
+]
+dev = [
+    "basedpyright>=1.40.2",
+    "httpx>=0.29.0",
+    "ipykernel>=7.4.0",
+    "jupyter>=1.1.1",
+    "matplotlib>=3.11.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/pathtrack/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pathtrack"]
+
+# torch comes from the PyTorch CPU index so no CUDA wheels are pulled.
+# `explicit = true` keeps every other package on PyPI.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+# xgboost on Linux depends on nvidia-nccl-cu13 (~200 MB), used only for
+# multi-GPU training. A never-true marker keeps it out of the lock; CPU
+# training doesn't load it. (xgboost-cpu has no macOS wheels.)
+[tool.uv]
+override-dependencies = ["nvidia-nccl-cu13; sys_platform == 'never'"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+# .claude/ is human-owned (hooks, settings) and agents can't edit it; pyright skips
+# it through "**/.*" below.
+extend-exclude = ["spike", ".claude"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+
+[tool.pyright]
+# Read by basedpyright (`make typecheck`). Setting `exclude` replaces the
+# defaults, so __pycache__ and dot-directories (.venv, .git) are listed again.
+include = ["src", "tests", "*.py"]
+exclude = ["spike", "**/__pycache__", "**/.*"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
