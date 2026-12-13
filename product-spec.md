@@ -293,6 +293,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out,
 | **kind + HPA** | **Should** (module 10) | Plain Helm, three pinned releases installed by `make deploy-kind`: **metrics-server** (kind doesn't ship it, and the HPA needs it; `--kubelet-insecure-tls` on kind), **kube-prometheus-stack** (values in `helm/values/monitoring.yaml`), and the chart `helm/charts/pathtrack` (Deployment, Service, HPA, probes, requests and limits); load test with `hey` or k6 showing the HPA scale out | Screenshots + the load-test output in `docs/images/` |
 | Local Docker | Must (containerization) | `make docker-build docker-run` | README "Docker" |
 
+- **AWS account and Terraform state (decided Dec 13):** everything lives in a dedicated `pathtrack` spoke account in Jenna's AWS Organization, used through an AWS CLI profile of the same name. Terraform state is in S3 in that account: bucket `pt-tfstate-<suffix>` (a global name, so no region in it), key `pathtrack/terraform.tfstate`, S3-native locking (`use_lockfile = true`, no DynamoDB table). The bucket is created once by `scripts/bootstrap-state.sh` (`make bootstrap`), adapted from ConsoleTrack's: versioned, SSE-S3, public access blocked, bucket-owner-enforced, TLS-only policy; it never prints the account ID. Settings come from a gitignored `.env` (`AWS_PROFILE=pathtrack`, `AWS_REGION=us-east-1`, `NAME_SUFFIX`, `BUDGET_EMAIL`), with `.env.example` committed. `make tf-init` passes the bucket and region as `-backend-config`, and `make tf-plan` / `make tf-apply` pass the rest as `TF_VAR_*`, so there's no `backend.hcl` or `tfvars` file. These four targets are host-only.
 - **Cost guardrails:** a $10/month AWS budget with an email alert at 50%; all resources tagged `project=pathtrack`. The Lambda stays up through peer review (Jan 11, or Jan 25 for Capstone 2).
 - **Region:** `us-east-1` (decided Dec 12). CloudFront only accepts ACM certificates from `us-east-1`, so keeping the Lambda there too means one region and one provider. Regional names follow the `pt-<component>-use1-<suffix>` pattern.
 - **Custom domain (Should, plan line 12):** `https://pathtrack.jennasrunbooks.com`.
@@ -343,7 +344,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 ├── notebook.ipynb          # course deliverable (root); the only notebook
 ├── train.py                # course deliverable (root)
 ├── predict.py              # course deliverable (root): FastAPI app
-├── Makefile                # extract, data, train, onnx, serve, test, lint, typecheck, docker-build, docker-run, ecr-push, tf-check, helm-lint, kind-up, deploy-kind, loadtest, down
+├── Makefile                # extract, data, train, onnx, serve, test, lint, typecheck, docker-build, docker-run, ecr-push, bootstrap, tf-init, tf-plan, tf-apply, tf-check, helm-lint, kind-up, deploy-kind, loadtest, down
 ├── pyproject.toml, uv.lock, .python-version
 ├── sql/extract.sql         # BigQuery extract (run in measurement-lab, via make extract)
 ├── data/
@@ -376,6 +377,8 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 │   ├── agent-team.md       # roles, issue → PR flow, parallel-agent rules, access
 │   ├── decisions.md        # go/no-go record + later decisions, dated
 │   └── proposed-workflows/ # agent-proposed .github/ files; a human moves them
+├── scripts/bootstrap-state.sh  # creates the S3 state bucket (make bootstrap; Jenna, host only)
+├── .env.example            # names of the host settings; the real .env is gitignored
 ├── spike/                  # go/no-go: feasibility.sql, feasibility.sh, feasibility_check.py, sample_1k.json
 ├── .claude/                # human-owned: guardrails, hooks, qa-reviewer agent
 ├── .devcontainer/          # dev environment

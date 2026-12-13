@@ -92,6 +92,8 @@ tests/                     # feature parity, ONNX parity, split leakage, metric 
 terraform/                 # Terraform for Lambda, Function URL, ECR, CloudFront + ACM, logs, budget (applied by the maintainer)
 helm/                      # Should: charts/pathtrack/ + values/monitoring.yaml; installed by `make deploy-kind`
 loadtest/                  # load-test script + results (Should)
+scripts/bootstrap-state.sh # creates the S3 state bucket (`make bootstrap`; maintainer only, on the host)
+.env.example               # AWS_PROFILE, AWS_REGION, NAME_SUFFIX, BUDGET_EMAIL names only; the real .env is gitignored and agents never read it
 spike/                     # go/no-go scripts + sample; exploratory, not graded; excluded from ruff + typecheck; don't import from here
 docs/                      # architecture.md, permissions.md, agent-team.md, decisions.md, images/, proposed-workflows/
 .devcontainer/  Dockerfile  .github/  .claude/
@@ -123,7 +125,7 @@ Run everything from the repo root inside the devcontainer. Prefer `make` targets
 **What only runs on the host or in CI:**
 - **BigQuery:** `make extract` needs the maintainer's Google login. Never run it, `bq` or `gcloud`.
 - **Docker:** `make docker-build`, `make docker-run` and `make ecr-push` need Docker, which the devcontainer deliberately doesn't have. Don't try to install it.
-- **Infrastructure:** `terraform plan` / `apply`, `make kind-up`, `make deploy-kind`, `make loadtest` and anything with `kubectl`, `helm install` or `helm upgrade` are for the maintainer only.
+- **Infrastructure:** `make bootstrap`, `make tf-init`, `make tf-plan`, `make tf-apply`, `terraform plan` / `apply`, `make kind-up`, `make deploy-kind`, `make loadtest` and anything with `kubectl`, `helm install` or `helm upgrade` are for the maintainer only.
 
 ## Hard rules
 
@@ -215,7 +217,8 @@ These are enforced by the devcontainer (no Docker, no cloud credentials), the ag
 - Regional resource names follow `pt-<component>-use1-<suffix>`; global ones `pt-<component>-<suffix>`.
 - The Lambda Function URL uses auth `NONE` with reserved concurrency 5 (spec Section 6). Don't add API Gateway, and don't add Origin Access Control to the Function URL (it breaks unsigned `POST /predict`).
 - CloudFront (Should): caching off for `/predict*`, `/healthz`, `/docs` and `/metrics`; all HTTP methods allowed. DNS records live at Namecheap and are added by the maintainer, so Terraform outputs the CNAMEs to add rather than managing DNS.
-- Don't commit a backend with credentials. `terraform validate` must pass with `-backend=false`.
+- State lives in S3 in the dedicated `pathtrack` spoke account (spec §6). `backend.tf` holds only `key`, `use_lockfile = true` and `encrypt = true`; the bucket and region come from `.env` through `make tf-init`. Variables come from `.env` as `TF_VAR_*` through `make tf-plan` / `make tf-apply`. Never add a `backend.hcl`, a `*.tfvars`, or real values to `.env.example`. `terraform validate` must pass with `-backend=false`.
+- The AWS provider reads `profile = var.aws_profile` (default `"pathtrack"`) and `region = var.region` (default `"us-east-1"`); no credentials or keys anywhere in the repo.
 - tflint runs with the AWS ruleset, configured in `terraform/.tflint.hcl` with the plugin version pinned. `make tf-check` must show no tflint errors. `tflint --init` downloads that pinned plugin; that's the one allowed exception to hard rule 10, and only through `make tf-check`.
 
 **Helm (`helm/`, Should)**
