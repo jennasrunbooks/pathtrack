@@ -23,7 +23,7 @@ Risks we know about and accept, with what limits each one.
 |---|---|---|
 | **The Lambda Function URL is reachable without CloudFront.** Auth is `NONE` | Restricting it to CloudFront (Origin Access Control + IAM auth) would need a signed payload hash on every `POST /predict` and break the plain `curl` demo | Reserved concurrency 5 caps cost; $10/month budget alert; the service holds no secrets or user data (decision of 2026-12-12) |
 | **The devcontainer has open outbound network access** | `uv` needs PyPI and the PyTorch CPU index; `tflint --init` downloads its pinned AWS ruleset | No credentials in the container besides the repo-scoped GitHub token; rootless, all capabilities dropped; AGENTS.md forbids running downloaded binaries (hard rule 10) |
-| **Agents can push to any branch except `main`** | The fine-grained token can't be scoped per branch, and each agent needs its own working branches | Branch protection on `main` **(pending, issue #3)**; every change reaches `main` only through a PR that Jenna merges |
+| **Agents can push to any branch except `main`** | The fine-grained token can't be scoped per branch, and each agent needs its own working branches | The `main` ruleset (see [GitHub settings](#github-settings)): every change reaches `main` only through an approved PR that Jenna merges |
 | **The maintainer can push directly to `main`** | Admin access, kept for docs and small fixes | Code changes go through a PR and CI by convention |
 | **Claude Code guards are best effort** | Hooks and deny rules match command text, not intent | The real limits are credentials and permissions: the agent has no Google, AWS or cluster credentials and no Docker, so a missed match still can't reach them |
 
@@ -55,8 +55,11 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 
 ## GitHub settings
 
-- **`main`:** protected by a ruleset requiring a PR and a passing `ci-ok` check; no force pushes or deletions. **(pending, issue #3)**
-- **Merges:** squash merge; only the maintainer merges.
+- **`main`:** protected by a repository ruleset:
+  - changes only through a pull request, with 1 approving review; the last push must be approved, stale approvals are dismissed on push, and review threads must be resolved
+  - the `ci-ok` status check must pass
+  - no force pushes, no deletion, linear history
+- **Merges:** squash only (the only merge method the ruleset allows); only the maintainer merges.
 - **Tags and releases:** only the maintainer creates them; `capstone1-submission` marks the graded commit.
 - **Dependabot:** version updates for uv, GitHub Actions, Docker and Terraform. **(pending, issue #2)**
 
