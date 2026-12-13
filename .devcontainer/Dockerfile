@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/devcontainers/python:1-3.12-bookworm
+FROM mcr.microsoft.com/devcontainers/python:3.15-bookworm
 
 # libgomp1: OpenMP runtime used by XGBoost, scikit-learn and PyTorch (CPU).
 # The base image's Yarn apt repo has an outdated signing key; we don't use Yarn, so drop it.
