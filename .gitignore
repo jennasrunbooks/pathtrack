@@ -234,3 +234,6 @@ mlruns/
 *.tfstate.*
 *.tfvars
 crash.log
+
+# Claude Code (personal)
+.claude/settings.local.json
