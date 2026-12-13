@@ -1,5 +1,3 @@
-# PROPOSED: move to .github/workflows/ci.yaml
-#
 # PR CI for PathTrack (product-spec.md Section 10, "PR CI").
 #
 # - `changes` diffs the PR against its base and writes one true/false output per
@@ -71,7 +69,7 @@ jobs:
           declare -A paths=(
             [lint]='\.py$|\.ipynb$|^pyproject\.toml$|^uv\.lock$'
             [test]='^src/|^tests/|^train\.py$|^predict\.py$|^pyproject\.toml$|^uv\.lock$|^data/|^models/|^examples/'
-            [docker]='^Dockerfile$|^src/|^predict\.py$|^pyproject\.toml$|^uv\.lock$|^models/|^web/'
+            [docker]='^Dockerfile$|^\.dockerignore$|^src/|^predict\.py$|^pyproject\.toml$|^uv\.lock$|^models/|^web/|^examples/'
             [terraform]='^terraform/'
             [helm]='^helm/'
           )
