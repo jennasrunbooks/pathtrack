@@ -142,7 +142,7 @@ From the 1,000-test sample of 2025-06-01 (Section 3.5):
 | Short tests that were early exits | 50 of 425 |
 
 **Findings that go into the README:**
-1. **The first second is where the problem is.** The no-ML baseline is already near TurboTest's reported 19% by 3 s, so the headline result is T = 1 s, and T = 2 s is the trade-off point.
+1. **The first second is where the problem is.** The no-ML baseline is already down to 16% median error by 3 s, which leaves little to gain there. The headline result is T = 1 s, and T = 2 s is the trade-off point.
 2. **The public table is coarser than the research setup:** about 2.3 snapshots per second, not 10 windows per second.
 3. **Most short tests aren't early exits**, and the filter has to tell them apart.
 
@@ -242,7 +242,7 @@ All models are compared on the same validation split, and tuned on it. The test 
 
 A parity test checks that the ONNX output matches the original model to 1e-4 on a fixed batch.
 
-**Early-stop head (Should).** A classifier on the same inputs predicts "the regression error at T is within ±15%". The API turns it into `stop` or `continue`. Without it, the API returns the prediction only (`decision: null`). Evaluated as the share of bytes saved against the share of tests that stopped with an error over 15%, compared with stopping at a fixed T.
+**Early-stop head (Should).** A classifier on the same inputs predicts "the regression error at T is within ±15%". The API turns it into `stop` or `continue`. Without it, the API returns the prediction only (`decision: null`). Evaluated as the share of bytes saved against the share of tests that stopped with an error over 15%, compared with stopping at a fixed T. This is also the one like-for-like comparison with TurboTest (Section 5.4).
 
 ### 5.3 Splits
 
@@ -254,7 +254,11 @@ A parity test checks that the ONNX output matches the original model to 1e-4 on 
 
 MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out, with:
 - the bytes a T-second test sends as a share of the full test (from the data)
-- TurboTest's published numbers in a separate row, labeled as a different setup
+
+**Compared with TurboTest** (a separate paragraph in README "Results", not a row in the table above). TurboTest decides per test when to stop, and reports its error wherever it stopped, so its headline can't sit next to a fixed-T column. The fair comparison is **bytes saved against error**:
+- their headline (about 92% of bytes saved at 19% median relative error, ε = 15) next to the early-stop head's bytes saved and error at the same tolerance
+- the setup differences: raw TCP_INFO at 100 ms windows vs. the public `ndt7` table at about 430 ms; about 800k vs. about 110k training tests; adaptive stopping vs. fixed T
+- if the early-stop head is cut, the paragraph gives their numbers and the differences, and says plainly there's no like-for-like figure
 
 ---
 
@@ -364,7 +368,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 ├── helm/
 │   ├── values/             # monitoring.yaml (kube-prometheus-stack on kind)
 │   └── charts/pathtrack/   # Helm chart
-├── loadtest/               # hey/k6 script + results (Should)
+├── loadtest/               # hey/k6 script + results
 ├── docs/
 │   ├── images/             # README figures + deployment screenshots
 │   ├── architecture.md

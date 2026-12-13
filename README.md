@@ -32,7 +32,7 @@ PathTrack learns the gap. From only the first *T* seconds of the server's TCP an
 - **Network performance engineers** running speed tests (M-Lab clients, ISP and app speed tests): lower data cost and shorter tests.
 - **Platform and SRE teams** running synthetic network probes between regions or out to the internet: cheaper, more frequent path checks.
 
-**What it doesn't claim:** to match published research. TurboTest (NSDI 2026) solves the same problem with finer-grained data and 800k training tests; see [Results](#results) for how the setups differ.
+**What it doesn't claim:** to match published research. TurboTest (NSDI 2026) solves the same problem with finer-grained data and 800k training tests; see [Compared with TurboTest](#compared-with-turbotest) for how the setups differ.
 
 ## Data
 
@@ -85,11 +85,21 @@ _TBD (plan lines 7–9)._ Median relative error on the test week, and on network
 | MLP | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 | GRU | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 | **Served model** | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
-| *TurboTest (NSDI 2026, different setup)* | *published figures, see below* | | | |
 
 **Also reported:** error by throughput range and by country; share of tests with too few measurements at each T; the share of a full test's bytes sent by T seconds.
 
-**How this compares with TurboTest.** TurboTest reports about 92% data savings at 19% median relative error. It uses raw TCP_INFO at 100 ms windows and 800k training tests. PathTrack uses the public `ndt7` table, with measurements about every 430 ms, and about 110k tests. The comparison is there for context, not as a claim to match it.
+### Compared with TurboTest
+
+TurboTest (NSDI 2026) reports about **92% of bytes saved at 19% median relative error**. It doesn't predict at a fixed T: a second model decides, test by test, when to stop, and the error is measured wherever it stopped. That's why it isn't a row in the table above.
+
+The fair comparison is bytes saved against error:
+
+| | Data | Training tests | When it stops | Bytes saved | Median error |
+|---|---|---|---|---|---|
+| TurboTest | raw TCP_INFO, 100 ms windows | about 800k | adaptive | about 92% | 19% |
+| PathTrack early-stop head | public `ndt7` table, about 430 ms | about 110k | adaptive | _TBD_ | _TBD_ |
+
+_TBD (plan line 8, Should tier)._ If the early-stop head isn't built, this section keeps TurboTest's numbers and the differences, with no like-for-like PathTrack figure.
 
 ## Setup
 
