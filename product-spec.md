@@ -442,7 +442,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | # | Tier | Workstream | Deliverables | Target | Status |
 |---|---|---|---|---|---|
 | 1 | M | Go/no-go | M-Lab access; schema check; 1k-test pull; checks; decision logged | Fri Dec 11 | Done (Dec 11) |
-| 2 | M | Repo access | `jennasrunbooks/pathtrack` created; `jksprattler-agent` fine-grained PAT scoped to it; `dev-agent` env updated | Sat Dec 12 | In progress (repo created Dec 12; agent token pending) |
+| 2 | M | Repo access | `jennasrunbooks/pathtrack` created; `jksprattler-agent` fine-grained PAT scoped to it; `dev-agent` env updated | Sat Dec 12 | Done (Dec 12) |
 | 3 | M | Scaffold | `product-spec.md`, `README.md` and `REVIEWING.md` drafts (_TBD_ sections filled by later lines), `AGENTS.md`, `docs/agent-team.md`, `docs/decisions.md`, `LICENSE`, `.gitignore`, `.devcontainer/`, `pyproject.toml` (groups, `[build-system]`, ruff, pyright), `src/pathtrack/__init__.py`, `uv.lock`, `Makefile` skeleton; `spike/` moved in; **PR CI** (path-aware, `ci-ok`), branch protection, Dependabot (uv, github-actions, docker, terraform); labels + milestone | Sun Dec 13 | ☐ |
 | 4 | M | Extract | `sql/extract.sql` (filters from Section 3.4, first 3 s only, final bytes and time); `src/pathtrack/extract.py` + `make extract` with dry run and byte cap; Jenna runs it; Parquet + `SHA256SUMS` + `ATTRIBUTION.md` + `data/README.md` committed | Tue Dec 15 | ☐ |
 | 5 | M | Shared library | `data.py`, `features.py` (cut at T, sequence + aggregate), `evaluation.py` (time split, ASN hold-out, metrics); split-leakage test; feature parity fixture; `make data` | Wed Dec 16 | ☐ |
