@@ -81,7 +81,7 @@ RULES = [
     (
         CMD
         + r"make\b[^;&|]*\b(docker-build|docker-run|ecr-push|kind-up|deploy-kind|"
-        r"loadtest|down)\b",
+        r"loadtest|down|bootstrap|tf-init|tf-plan|tf-apply)\b",
         "That make target runs on the maintainer's host only (AGENTS.md 'Commands').",
     ),
     # Environment and downloads (hard rules 9 and 10)
