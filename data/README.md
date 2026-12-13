@@ -39,7 +39,7 @@ From the feasibility sample (spec §3.4); applied in `sql/extract.sql` and `src/
 
 ## Sampling
 
-A deterministic hash sample per day: after the filters, `ORDER BY FARM_FINGERPRINT(id) LIMIT @per_day`, with `@per_day` = 4,000 by default (about 112k tests over 28 days). The same day and limit always give the same tests.
+A deterministic hash sample per day: after the filters, `ORDER BY FARM_FINGERPRINT(id) LIMIT @per_day`, with `@per_day` = 4,000 by default, so each day keeps exactly 4,000 tests (about 110k in total). The same day and limit always give the same tests.
 
 ## Units
 

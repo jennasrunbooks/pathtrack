@@ -57,6 +57,7 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 
 - **`main`:** protected by a repository ruleset:
   - changes only through a pull request, with 1 approving review; the last push must be approved, stale approvals are dismissed on push, and review threads must be resolved
+  - the approval must come from a code owner: the maintainer, listed in `.github/CODEOWNERS`
   - the `ci-ok` status check must pass
   - no force pushes, no deletion, linear history
 - **Merges:** squash only (the only merge method the ruleset allows); only the maintainer merges.
