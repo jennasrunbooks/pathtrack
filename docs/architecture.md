@@ -21,6 +21,7 @@ All shared code lives in `src/pathtrack/`, installed as an editable package by `
 | `evaluation.py` | the only split and metric code: time split, ASN hold-out, median relative error by T | random splits |
 | `models.py` | baselines, MLP and GRU definitions | training loops for serving |
 | `extract.py` | `make extract`: dry run, byte cap, per-day pull | runs in CI or in the devcontainer |
+| `checksums.py` | `make data`: writes and verifies `data/SHA256SUMS`. Standard library only, so it runs without the `train` group | reads Parquet contents |
 
 _TBD (plan lines 4 and 5): public functions and their inputs and outputs, with units._
 

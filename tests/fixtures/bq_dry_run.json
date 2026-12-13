@@ -1,0 +1,6 @@
+{
+  "configuration": {"dryRun": true, "query": {"useLegacySql": false}},
+  "jobReference": {"location": "US", "projectId": "measurement-lab"},
+  "statistics": {"query": {"totalBytesProcessed": "39800000000"}, "totalBytesProcessed": "39800000000"},
+  "status": {"state": "DONE"}
+}
