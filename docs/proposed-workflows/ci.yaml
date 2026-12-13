@@ -1,0 +1,305 @@
+# PROPOSED: move to .github/workflows/ci.yaml
+#
+# PR CI for PathTrack (product-spec.md Section 10, "PR CI").
+#
+# - `changes` diffs the PR against its base and writes one true/false output per
+#   job. Jobs are skipped with `if:`, not with a top-level `paths:` filter, so
+#   every run reports `ci-ok`.
+# - `ci-ok` is the only required check. It fails if any job failed or was
+#   cancelled, or if the PR has the `do-not-merge` label.
+# - Everything runs on push to main, on workflow_dispatch, with the `full-ci`
+#   label, and when a PR touches CI itself (.github/, proposed workflows,
+#   Makefile, .python-version).
+# - Tool versions match .devcontainer/ (uv, Terraform, tflint, Helm).
+# - Actions are pinned to full commit SHAs; Dependabot (github-actions) bumps them.
+
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Cancel superseded runs on a PR; let every push to main finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.13.15"
+  TERRAFORM_VERSION: "1.13.4"
+  TFLINT_VERSION: "v0.66.0"
+  HELM_VERSION: "v4.3.1"
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      lint: ${{ steps.filter.outputs.lint }}
+      test: ${{ steps.filter.outputs.test }}
+      docker: ${{ steps.filter.outputs.docker }}
+      terraform: ${{ steps.filter.outputs.terraform }}
+      helm: ${{ steps.filter.outputs.helm }}
+    steps:
+      # On pull_request the checkout is the merge commit (refs/pull/N/merge).
+      # Its first parent is the base branch tip, so HEAD^1..HEAD is exactly
+      # what the PR changes. Depth 2 is enough to have that parent.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Decide which jobs run
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          set -euo pipefail
+
+          jobs=(lint test docker terraform helm)
+
+          # Paths per job, as in product-spec.md Section 10 (extended regex,
+          # matched against repo-relative paths from git diff --name-only).
+          declare -A paths=(
+            [lint]='\.py$|\.ipynb$|^pyproject\.toml$|^uv\.lock$'
+            [test]='^src/|^tests/|^train\.py$|^predict\.py$|^pyproject\.toml$|^uv\.lock$|^data/|^models/|^examples/'
+            [docker]='^Dockerfile$|^src/|^predict\.py$|^pyproject\.toml$|^uv\.lock$|^models/|^web/'
+            [terraform]='^terraform/'
+            [helm]='^helm/'
+          )
+
+          # A change to CI itself runs everything.
+          run_all_paths='^\.github/|^docs/proposed-workflows/[^/]+\.yaml$|^Makefile$|^\.python-version$'
+
+          reason=""
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            reason="event is $EVENT_NAME"
+          elif [[ "$FULL_CI" == "true" ]]; then
+            reason="PR has the full-ci label"
+          fi
+
+          changed=""
+          if [[ -z "$reason" ]]; then
+            changed="$(git diff --name-only HEAD^1 HEAD)"
+            echo "Changed files:"
+            printf '%s\n' "$changed" | sed 's/^/  /'
+            if grep -qE "$run_all_paths" <<<"$changed"; then
+              reason="PR touches CI files (.github/, docs/proposed-workflows/*.yaml, Makefile or .python-version)"
+            fi
+          fi
+
+          {
+            echo "### Jobs selected by \`changes\`"
+            echo
+            if [[ -n "$reason" ]]; then
+              echo "Running everything: $reason."
+              echo
+            fi
+            echo "| Job | Runs |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for job in "${jobs[@]}"; do
+            if [[ -n "$reason" ]] || grep -qE "${paths[$job]}" <<<"$changed"; then
+              value=true
+            else
+              value=false
+            fi
+            echo "$job=$value" >> "$GITHUB_OUTPUT"
+            echo "| \`$job\` | $value |" >> "$GITHUB_STEP_SUMMARY"
+            echo "$job: $value"
+          done
+
+  lint:
+    name: lint
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.lint != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # `make` calls `uv run`; use the lockfile as committed, never re-lock.
+      UV_FROZEN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Check uv.lock matches pyproject.toml
+        run: uv lock --check
+
+      # The train group is needed so basedpyright can resolve pandas, torch, etc.
+      - name: Sync environment
+        run: uv sync --frozen --group train
+
+      - name: Lint and format check
+        run: make lint
+
+      - name: Type check
+        run: make typecheck
+
+  test:
+    name: test
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      UV_FROZEN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Sync environment
+        run: uv sync --frozen --group train
+
+      - name: Tests
+        run: make test
+
+  docker:
+    name: docker
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docker != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for a Dockerfile
+        id: present
+        run: |
+          if [[ -f Dockerfile ]]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=docker skipped::No Dockerfile yet (plan line 11); nothing to build."
+          fi
+
+      # Build only. Pushing to ECR is done by the maintainer (make ecr-push).
+      - name: Build image (no push)
+        if: steps.present.outputs.found == 'true'
+        run: docker build --tag "pathtrack:ci-${GITHUB_SHA::12}" .
+
+  terraform:
+    name: terraform
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.terraform != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for terraform/
+        id: present
+        run: |
+          if [[ -d terraform ]]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=terraform skipped::No terraform/ yet (plan line 12); nothing to check."
+          fi
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: steps.present.outputs.found == 'true'
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        if: steps.present.outputs.found == 'true'
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      # fmt -check, init -backend=false, validate, tflint --init, tflint.
+      # No credentials and no plan. GITHUB_TOKEN avoids rate limits when
+      # tflint --init downloads the pinned AWS ruleset.
+      - name: make tf-check
+        if: steps.present.outputs.found == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make tf-check
+
+  helm:
+    name: helm
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.helm != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for helm/charts/pathtrack
+        id: present
+        run: |
+          if [[ -d helm/charts/pathtrack ]]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=helm skipped::No helm/charts/pathtrack yet (plan line 13); nothing to check."
+          fi
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        if: steps.present.outputs.found == 'true'
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      # helm lint + helm template; no cluster.
+      - name: make helm-lint
+        if: steps.present.outputs.found == 'true'
+        run: make helm-lint
+
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [changes, lint, test, docker, terraform, helm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check job results and labels
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          DO_NOT_MERGE: ${{ contains(github.event.pull_request.labels.*.name, 'do-not-merge') }}
+        run: |
+          set -euo pipefail
+          status=0
+
+          while read -r job result; do
+            echo "$job: $result"
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error title=ci-ok::$job finished with '$result'"; status=1 ;;
+            esac
+          done < <(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<<"$NEEDS")
+
+          if [[ "$DO_NOT_MERGE" == "true" ]]; then
+            echo "::error title=ci-ok::PR has the do-not-merge label"
+            status=1
+          fi
+
+          exit "$status"
