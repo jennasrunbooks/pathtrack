@@ -1,0 +1,95 @@
+# PathTrack Makefile. Run from the repo root, inside the devcontainer unless noted.
+# Targets that aren't built yet print the plan line (product-spec.md Section 10)
+# that will add them, and exit 1.
+
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+TF_DIR     := terraform
+CHART_DIR  := helm/charts/pathtrack
+
+# $(call not_yet,<plan line>)
+not_yet = echo "not yet: plan line $(1)" >&2; exit 1
+
+.PHONY: help extract data train onnx serve test lint typecheck \
+	docker-build docker-run ecr-push tf-check helm-lint \
+	kind-up deploy-kind loadtest down
+
+help: ## List targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | \
+		awk -F':.*## ' '{printf "  %-13s %s\n", $$1, $$2}'
+
+# --- Checks (work now) -------------------------------------------------------
+
+lint: ## Ruff lint + format check
+	uv run ruff check .
+	uv run ruff format --check .
+
+typecheck: ## basedpyright (reads [tool.pyright])
+	uv run basedpyright
+
+test: ## Unit tests
+	uv run pytest
+
+tf-check: ## Terraform fmt, validate and tflint (no credentials, no plan)
+	@if [ ! -d $(TF_DIR) ]; then \
+		echo "tf-check: $(TF_DIR)/ not created yet (plan line 12); nothing to check"; \
+		exit 0; \
+	fi; \
+	set -e; \
+	terraform fmt -check -recursive $(TF_DIR); \
+	terraform -chdir=$(TF_DIR) init -backend=false; \
+	terraform -chdir=$(TF_DIR) validate; \
+	tflint --chdir=$(TF_DIR) --init; \
+	tflint --chdir=$(TF_DIR)
+
+helm-lint: ## helm lint + helm template (no cluster)
+	@if [ ! -d $(CHART_DIR) ]; then \
+		echo "helm-lint: $(CHART_DIR)/ not created yet (plan line 13); nothing to check"; \
+		exit 0; \
+	fi; \
+	set -e; \
+	helm lint $(CHART_DIR); \
+	helm template $(CHART_DIR) >/dev/null
+
+# --- Data and model (stubs) --------------------------------------------------
+
+extract: ## BigQuery extract (maintainer only, on the host)
+	@$(call not_yet,4)
+
+data: ## Verify the committed Parquet against SHA256SUMS
+	@$(call not_yet,5)
+
+train: ## Train the chosen model, export ONNX, write models/ + web/results.json
+	@$(call not_yet,9)
+
+onnx: ## Export the trained model to models/model.onnx
+	@$(call not_yet,9)
+
+# --- Serving and container (stubs) -------------------------------------------
+
+serve: ## Run the API locally on port PORT (default 8080)
+	@$(call not_yet,10)
+
+docker-build: ## Build the service image (host only)
+	@$(call not_yet,11)
+
+docker-run: ## Run the service image locally (host only)
+	@$(call not_yet,11)
+
+ecr-push: ## Push the image to ECR (maintainer only, on the host)
+	@$(call not_yet,12)
+
+# --- Kubernetes on kind (stubs; maintainer only, on the host) ----------------
+
+kind-up: ## Create the kind cluster
+	@$(call not_yet,13)
+
+deploy-kind: ## Install metrics-server, kube-prometheus-stack and the chart
+	@$(call not_yet,13)
+
+loadtest: ## Load test to show the HPA scaling out
+	@$(call not_yet,13)
+
+down: ## Delete the kind cluster
+	@$(call not_yet,13)
