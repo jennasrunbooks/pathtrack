@@ -152,7 +152,7 @@ From the 1,000-test sample of 2025-06-01 (Section 3.5):
   - train Oct 26–Nov 8 · validation Nov 9–15 · test Nov 16–22
   - Moved to keep Thanksgiving week (Nov 23–29, Thanksgiving on Nov 26) out of the test set: US home, travel and mobile traffic shifts that week, so it wouldn't represent an ordinary week.
   - The newest week is the test set, as in deployment: train on the past, predict the future.
-- **Sampling:** a deterministic hash sample per day, `MOD(ABS(FARM_FINGERPRINT(id)), N) = 0`, sized for about 4,000 kept tests per day (about 110k after filters). Sampling doesn't lower bytes scanned; the column list and date filter do.
+- **Sampling:** a deterministic hash sample per day, `ORDER BY FARM_FINGERPRINT(id) LIMIT 4000` after the filters, so each day keeps exactly 4,000 tests (about 110k in total). Sampling doesn't lower bytes scanned; the column list and date filter do.
 - **Only the first 3 s of snapshots** are kept, plus the final `BytesAcked` and `ElapsedTime` for the filter.
 - **Files:**
   - `data/raw/` (gitignored): the per-day JSON from BigQuery.
@@ -385,8 +385,6 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 └── Dockerfile              # service image (FastAPI + ONNX Runtime + Lambda Web Adapter)
 ```
 
-**Move on scaffold (plan line 3):** the local feasibility files go into `spike/` (`git mv sql/feasibility.sql spike/` etc.), and `data/sample_1k.json` goes to `spike/` as the go/no-go evidence.
-
 ---
 
 ## 8. Development environment
@@ -407,7 +405,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | Group | Contents |
 |---|---|
 | runtime | fastapi, uvicorn, pydantic, numpy, onnxruntime, prometheus-client |
-| `train` | pandas, pyarrow, scikit-learn, xgboost, torch (CPU wheels via a `[tool.uv.sources]` index), onnx, onnxmltools, mlflow |
+| `train` | pandas, pyarrow, scikit-learn, xgboost, torch (CPU wheels via a `[tool.uv.sources]` index), onnx, onnxmltools, mlflow. XGBoost's Linux-only NCCL dependency (GPU collectives, about 200 MB) is dropped with a `[tool.uv] override-dependencies` entry, since training is CPU only; `xgboost-cpu` isn't used because it has no macOS wheels |
 | `dev` | jupyter, ipykernel, matplotlib, ruff, basedpyright, pytest, httpx |
 
 **Rules** (same as FaultTrack):
@@ -444,8 +442,8 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | 1 | M | Go/no-go | M-Lab access; schema check; 1k-test pull; checks; decision logged | Fri Dec 11 | Done (Dec 11) |
 | 2 | M | Repo access | `jennasrunbooks/pathtrack` created; `jksprattler-agent` fine-grained PAT scoped to it; `dev-agent` env updated | Sat Dec 12 | Done (Dec 12) |
 | 3 | M | Scaffold | `product-spec.md`, `README.md` and `REVIEWING.md` drafts (_TBD_ sections filled by later lines), `AGENTS.md`, `docs/agent-team.md`, `docs/decisions.md`, `LICENSE`, `.gitignore`, `.devcontainer/`, `pyproject.toml` (groups, `[build-system]`, ruff, pyright), `src/pathtrack/__init__.py`, `uv.lock`, `Makefile` skeleton; `spike/` moved in; **PR CI** (path-aware, `ci-ok`), branch protection, Dependabot (uv, github-actions, docker, terraform); labels + milestone | Sun Dec 13 | ☐ |
-| 4 | M | Extract | `sql/extract.sql` (filters from Section 3.4, first 3 s only, final bytes and time); `src/pathtrack/extract.py` + `make extract` with dry run and byte cap; Jenna runs it; Parquet + `SHA256SUMS` + `ATTRIBUTION.md` + `data/README.md` committed | Tue Dec 15 | ☐ |
-| 5 | M | Shared library | `data.py`, `features.py` (cut at T, sequence + aggregate), `evaluation.py` (time split, ASN hold-out, metrics); split-leakage test; feature parity fixture; `make data` | Wed Dec 16 | ☐ |
+| 4 | M | Extract | `sql/extract.sql` (filters from Section 3.4, first 3 s only, final bytes and time); `src/pathtrack/extract.py` + `make extract` with dry run and byte cap; `make data` (verifies `SHA256SUMS`); Jenna runs the extract; Parquet + `SHA256SUMS` + `ATTRIBUTION.md` + `data/README.md` committed | Tue Dec 15 | ☐ |
+| 5 | M | Shared library | `data.py`, `features.py` (cut at T, sequence + aggregate), `evaluation.py` (time split, ASN hold-out, metrics); split-leakage test; feature parity fixture | Wed Dec 16 | ☐ |
 | 6 | M | Notebook: EDA | Section 9 EDA list; baselines A and B by T | Fri Dec 18 | ☐ |
 | 7 | M | Notebook: classic models | Ridge, XGBoost tuned; results by T; feature importance. **Gate:** XGBoost beats baseline A at T = 1 s | Sun Dec 20 | ☐ |
 | 8 | M (+S) | Notebook: neural networks | MLP + GRU, the variation table, tuning, checkpoints, 3 seeds for the final NN; **S:** MLflow, early-stop head | Wed Dec 23 | ☐ |
