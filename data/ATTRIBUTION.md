@@ -7,7 +7,7 @@ The Parquet files in this directory are derived from:
 ```bibtex
 @misc{mlab-ndt,
   author       = "{Measurement Lab}",
-  title        = "The M-Lab NDT Data Set",
+  title        = "The {M}-{L}ab {NDT} Data Set",
   year         = "(2026-10-26 -- 2026-11-22)",
   howpublished = "\url{https://measurementlab.net/tests/ndt}"
 }

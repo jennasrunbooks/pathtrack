@@ -2,7 +2,7 @@
 
 PathTrack trains and evaluates on M-Lab ndt7 download tests, committed here as Parquet so that reviewers never need BigQuery. Citation and license: [ATTRIBUTION.md](ATTRIBUTION.md).
 
-> **Status:** stub. The query, row counts and checksums are added by plan line 4 (extract); `make data` by plan line 5.
+> **Status:** stub. Plan line 4 (extract) adds the query, `make data`, row counts and checksums.
 
 ## Files
 
@@ -39,7 +39,7 @@ From the feasibility sample (spec §3.4); applied in `sql/extract.sql` and `src/
 
 ## Sampling
 
-A deterministic hash sample per day, `MOD(ABS(FARM_FINGERPRINT(id)), N) = 0`, sized for about 4,000 kept tests per day (about 110k in total after filters).
+A deterministic hash sample per day: after the filters, `ORDER BY FARM_FINGERPRINT(id) LIMIT @per_day`, with `@per_day` = 4,000 by default (about 112k tests over 28 days). The same day and limit always give the same tests.
 
 ## Units
 

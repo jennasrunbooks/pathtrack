@@ -58,7 +58,7 @@ extract: ## BigQuery extract (maintainer only, on the host)
 	@$(call not_yet,4)
 
 data: ## Verify the committed Parquet against SHA256SUMS
-	@$(call not_yet,5)
+	@$(call not_yet,4)
 
 train: ## Train the chosen model, export ONNX, write models/ + web/results.json
 	@$(call not_yet,9)

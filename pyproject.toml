@@ -56,6 +56,12 @@ explicit = true
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
 
+# xgboost on Linux depends on nvidia-nccl-cu13 (~200 MB), used only for
+# multi-GPU training. A never-true marker keeps it out of the lock; CPU
+# training doesn't load it. (xgboost-cpu has no macOS wheels.)
+[tool.uv]
+override-dependencies = ["nvidia-nccl-cu13; sys_platform == 'never'"]
+
 [tool.ruff]
 line-length = 88
 target-version = "py312"
