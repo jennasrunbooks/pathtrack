@@ -138,8 +138,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
+      # Unset UV_FROZEN here: the check must compare uv.lock with pyproject.toml,
+      # not trust it. (uv 0.13.15 already ignores UV_FROZEN with --check, with a
+      # warning; unsetting it keeps the step correct whatever uv does later.)
       - name: Check uv.lock matches pyproject.toml
-        run: uv lock --check
+        run: env -u UV_FROZEN uv lock --check
 
       # The train group is needed so basedpyright can resolve pandas, torch, etc.
       - name: Sync environment
