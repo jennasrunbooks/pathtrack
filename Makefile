@@ -37,7 +37,10 @@ tf-check: ## Terraform fmt, validate and tflint (no credentials, no plan)
 		exit 0; \
 	fi; \
 	set -e; \
-	terraform fmt -check -recursive $(TF_DIR); \
+	terraform fmt -check -diff -recursive $(TF_DIR) || { \
+		echo "::error title=terraform fmt::Files above need formatting. Run 'terraform fmt -recursive $(TF_DIR)' and commit." >&2; \
+		exit 1; \
+	}; \
 	terraform -chdir=$(TF_DIR) init -backend=false; \
 	terraform -chdir=$(TF_DIR) validate; \
 	tflint --chdir=$(TF_DIR) --init; \
