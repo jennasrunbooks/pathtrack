@@ -46,7 +46,7 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 
 **Claude Code settings (`.claude/settings.json`, human-owned).**
 
-- **Deny rules:** force pushes, `git rebase`, `git tag`, `gh release`, `gh pr merge`; `bq`, `gcloud`, `gsutil`, `aws`; `terraform plan/apply/destroy/import/state`; `kubectl`, `kind`, `helm install/upgrade/uninstall`; `docker`, `podman`; `make extract`; `pip`, `pip3`, `uv pip`. Reading `.env` and `.env.*`; editing `.github/`, `.claude/` and `product-spec.md`.
+- **Deny rules:** force pushes, `git rebase`, `git tag`, `gh release`, `gh pr merge`; `bq`, `gcloud`, `gsutil`, `aws`; `terraform plan/apply/destroy/import/state`; `kubectl`, `kind`, `helm install/upgrade/uninstall`; `docker`, `podman`; `make extract`; `pip`, `pip3`, `uv pip`. Reading `.env`, `.env.local` and `.env.*.local` (`.env.example` is allowed); editing `.github/`, `.claude/` and `product-spec.md`.
 - **Hooks:**
   - `guard_bash.py` blocks the same commands when they're wrapped in a compound command.
   - `guard_splits.py` blocks random or k-fold splitters outside `src/pathtrack/evaluation.py`.
