@@ -62,11 +62,11 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
   - no force pushes, no deletion, linear history
 - **Merges:** squash only (the only merge method the ruleset allows); only the maintainer merges.
 - **Tags and releases:** only the maintainer creates them; `capstone1-submission` marks the graded commit.
-- **Dependabot:** version updates for uv, GitHub Actions, Docker and Terraform. **(pending, issue #2)**
+- **Dependabot:** version updates for uv, GitHub Actions, Docker and Terraform.
 
 ## CI
 
-**(pending, issue #2)** `.github/workflows/ci.yaml` runs path-aware jobs (lint, test, docker, terraform, helm) on pull requests and on pushes to `main`. Intended permissions:
+`.github/workflows/ci.yaml` runs path-aware jobs (lint, test, docker, terraform, helm) on pull requests and on pushes to `main`. Intended permissions:
 
 - `contents: read` only.
 - No repository secrets and no cloud credentials: the image is built but never pushed, and Terraform runs `validate` and `tflint` only (`init -backend=false`, no plan).

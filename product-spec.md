@@ -468,9 +468,9 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 
 | Job | Runs when the PR touches | Does |
 |---|---|---|
-| `lint` | `**/*.py`, `*.ipynb`, `pyproject.toml`, `uv.lock` | `make lint`, `make typecheck` |
+| `lint` | `**/*.py`, `*.ipynb`, `pyproject.toml`, `uv.lock` | `uv lock --check` (with `UV_FROZEN` unset, or it only validates), `make lint`, `make typecheck` |
 | `test` | `src/**`, `tests/**`, `train.py`, `predict.py`, `pyproject.toml`, `uv.lock`, `data/**`, `models/**`, `examples/**` | `uv sync --frozen --group train`, `pytest` |
-| `docker` | `Dockerfile`, `src/**`, `predict.py`, `pyproject.toml`, `uv.lock`, `models/**`, `web/**` | `docker build` (no push) |
+| `docker` | `Dockerfile`, `.dockerignore`, `src/**`, `predict.py`, `pyproject.toml`, `uv.lock`, `models/**`, `web/**`, `examples/**` | `docker build` (no push) |
 | `terraform` | `terraform/**` | `terraform fmt -check`, `terraform validate`, `tflint` with the AWS ruleset from `terraform/.tflint.hcl` (no plan, no credentials) |
 | `helm` | `helm/**` | `helm lint`, `helm template` |
 | `ci-ok` | always | passes if every job passed or was skipped |
