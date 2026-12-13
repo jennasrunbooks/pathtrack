@@ -3,6 +3,8 @@
 # account through `make bootstrap`, before the first `make tf-init`. Safe to re-run: an existing
 # bucket is left exactly as it is.
 #
+# Adapted from ConsoleTrack's scripts/bootstrap-state.sh (AWS setup tooling; names and tags changed).
+#
 # Reads AWS_PROFILE, AWS_REGION, and NAME_SUFFIX from the environment (the Makefile exports
 # them from .env). If NAME_SUFFIX is empty it generates one and prints it; it never writes .env.
 # Never prints the account ID: the caller ARN is shown with it masked, and every AWS CLI call
