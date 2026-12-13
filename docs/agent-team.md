@@ -43,7 +43,7 @@ Most of the plan is a chain: the extract feeds the features, the features feed t
 ## How a plan line becomes a merged PR
 
 1. **Spec.** Every piece of work starts as a line in spec Section 10, with the sections it depends on.
-2. **Issue.** The planner turns the line into a GitHub issue, using the template below. Large lines (such as 8) can be split into two or three issues. Each title starts with its plan line (for example `ws-5: shared library`), and the issue goes in the "Capstone 1 submission" milestone. Labels come from `scripts/gh/labels.sh`:
+2. **Issue.** The planner turns the line into a GitHub issue, using the template below. Large lines (such as 8) can be split into two or three issues. Each title starts with its plan line (for example `ws-5: shared library`), and the issue goes in the "Capstone 1 submission" milestone. Labels come from the maintainer's labels script (kept outside the repo):
    - **one area:** `data`, `features`, `notebook`, `train`, `api`, `docker`, `infra`, `k8s`, `ci` (`documentation` covers docs work)
    - **ML labels where they apply:** `evaluation`, `experiment`, `metrics-change`
    - **tier:** `must`, `should`, `could`

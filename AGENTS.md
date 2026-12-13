@@ -93,7 +93,6 @@ terraform/                 # Terraform for Lambda, Function URL, ECR, CloudFront
 helm/                      # Should: charts/pathtrack/ + values/monitoring.yaml; installed by `make deploy-kind`
 loadtest/                  # load-test script + results (Should)
 spike/                     # go/no-go scripts + sample; exploratory, not graded; excluded from ruff + typecheck; don't import from here
-scripts/gh/                # maintainer-run gh scripts (labels, milestone, issues); agents don't run them
 docs/                      # architecture.md, permissions.md, agent-team.md, decisions.md, images/, proposed-workflows/
 .devcontainer/  Dockerfile  .github/  .claude/
 ```
