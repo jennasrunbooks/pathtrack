@@ -119,6 +119,7 @@ From the 1,000-test sample of 2025-06-01 (Section 3.5):
 
 - **Fewer snapshots than the spec suggests.** The server aims for one every 250 ms on average (25–625 ms), but the archive holds a median of **17 per test** (2.32 per second, median gap 299 ms, p90 651 ms). Some snapshots seem not to be saved; the cause isn't verified. **Consequence:** features use the raw, unevenly spaced snapshots with Δt as an input, not a fixed resampling grid.
 - **Thin first second.** Median 3 snapshots before 1 s; 55% of tests have 3 or more. Tests with fewer than 2 snapshots at or before T are excluded **at that T only**, and the share excluded is reported for each T.
+- **Tests already over at T** (final `ElapsedTime` ≤ T) are also excluded at that T, since there's nothing left to predict, and counted separately. In the one-day trial (Oct 26, Dec 14): 1, 5 and 78 of 4,000 tests at T = 1, 2, 3 s, all fast early exits.
 - **Short tests (42.5% of the sample):** median 4.5 s, 15 Mbps, 7.5 MB. Only 50 of 425 were the 250 MB early exit.
   - **Keep:** full-length tests (final `ElapsedTime` 9–15.5 s) and early exits (final `BytesAcked` ≥ 240 MB).
   - **Drop:** other short tests. They were cut off by the client or user, so they have no real "final" throughput.
