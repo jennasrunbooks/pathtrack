@@ -12,10 +12,10 @@
 
 **One-liner:** *PathTrack watches the first second of an internet speed test and predicts its final throughput, letting the test stop early and save most of the bytes it would have sent.*
 
-**Problem.** A speed test runs for about 10 seconds and moves as much data as the path allows: hundreds of megabytes on a fast connection, millions of times a day across M-Lab alone. Most of that traffic only confirms what the first second already suggested. But throughput in the first second is still ramping up (TCP slow start, BBR's startup phase), and the throughput measured up to that point badly underestimates the final number: on our sample, its median error is 48% at 1 s.
+**Problem.** A speed test runs for about 10 seconds and moves as much data as the path allows: hundreds of megabytes on a fast connection, millions of times a day across M-Lab alone. Most of that traffic only confirms what the first second already suggested. But throughput in the first second is still ramping up (TCP slow start, BBR's startup phase), and the throughput measured up to that point badly underestimates the final number: on the full extract, its median error is 41% at 1 s (full-length tests).
 
 **Solution.**
-1. **Data:** M-Lab's public ndt7 speed tests in BigQuery. Each test carries the server's TCP and BBR state, sampled about twice a second.
+1. **Data:** M-Lab's public ndt7 speed tests in BigQuery. Each test carries the server's TCP and BBR state, sampled about 2.7 times a second.
 2. **Prediction:** from only the first *T* seconds of that state (T = 1, 2 or 3 s), predict the test's final mean throughput. Compare simple baselines, tuned XGBoost and a PyTorch neural network over the snapshot sequence.
 3. **Serving:** the model is exported to ONNX and served by one FastAPI service, deployed to AWS Lambda as the public test URL, and to Kubernetes (kind, with HPA) as the platform demo.
 
@@ -36,7 +36,7 @@
 - **No live probe.** The ndt7 probe CronJob that stops real tests early is Could-tier, after submission (Section 12).
 - **No EKS, KServe or SageMaker** before submission. All Could-tier.
 - **No upload tests.** Download only. Uploads have a different sender (the client), so the server-side signal differs.
-- **No claim to match TurboTest.** It uses raw TCP_INFO at 100 ms windows and 800k training tests. We use the public `ndt7` table at about 430 ms per snapshot. We compare against it, and say why the numbers differ.
+- **No claim to match TurboTest.** It uses raw TCP_INFO at 100 ms windows and 800k training tests. We use the public `ndt7` table at about 370 ms per snapshot. We compare against it, and say why the numbers differ.
 
 ---
 
@@ -100,7 +100,7 @@ One row per download test, from `measurement-lab.ndt.ndt7` (field paths checked 
 | `a.MinRTT`, `a.LossRate` | EDA only (they're end-of-test values, so they'd leak) | ms; `BytesRetrans / BytesSent` |
 | `client.Network.ASNumber` | ASN hold-out split; not a feature (Section 4) | |
 | `client.Geo.CountryCode` | feature (top countries + `other`) | |
-| `raw.Download.ServerMeasurements[]` | the snapshot sequence | about 2.3 per second, unevenly spaced |
+| `raw.Download.ServerMeasurements[]` | the snapshot sequence | about 2.7 per second, unevenly spaced |
 | ↳ `TCPInfo.ElapsedTime` | snapshot time | **µs** since test start |
 | ↳ `TCPInfo.BytesAcked` | throughput so far | bytes |
 | ↳ `TCPInfo.RTT`, `RTTVar`, `MinRTT` | path delay | **µs** (unlike `a.MinRTT`, which is ms) |
@@ -115,17 +115,17 @@ One row per download test, from `measurement-lab.ndt.ndt7` (field paths checked 
 
 ### 3.4 Known quirks and filters (handled in `sql/extract.sql` and `src/pathtrack/data.py`)
 
-From the 1,000-test sample of 2025-06-01 (Section 3.5):
+Figures are from the full extract (Oct 26–Nov 22, 112,000 tests, checked Dec 14). Where the Dec 11 sample of 1,000 tests from 2025-06-01 (Section 3.5) differed, its figure is given in brackets.
 
-- **Fewer snapshots than the spec suggests.** The server aims for one every 250 ms on average (25–625 ms), but the archive holds a median of **17 per test** (2.32 per second, median gap 299 ms, p90 651 ms). Some snapshots seem not to be saved; the cause isn't verified. **Consequence:** features use the raw, unevenly spaced snapshots with Δt as an input, not a fixed resampling grid.
-- **Thin first second.** Median 3 snapshots before 1 s; 55% of tests have 3 or more. Tests with fewer than 2 snapshots at or before T are excluded **at that T only**, and the share excluded is reported for each T.
-- **Tests already over at T** (final `ElapsedTime` ≤ T) are also excluded at that T, since there's nothing left to predict, and counted separately. In the one-day trial (Oct 26, Dec 14): 1, 5 and 78 of 4,000 tests at T = 1, 2, 3 s, all fast early exits.
-- **Short tests (42.5% of the sample):** median 4.5 s, 15 Mbps, 7.5 MB. Only 50 of 425 were the 250 MB early exit.
-  - **Keep:** full-length tests (final `ElapsedTime` 9–15.5 s) and early exits (final `BytesAcked` ≥ 240 MB).
+- **Fewer snapshots than the spec suggests.** The server aims for one every 250 ms on average (25–625 ms), but the archive holds a median of **27 per full-length test**, about 2.7 per second (sample: 17, 2.32 per second). Median gap 255 ms, p90 625 ms (sample: 299 and 651 ms). Some snapshots seem not to be saved; the cause isn't verified. **Consequence:** features use the raw, unevenly spaced snapshots with Δt as an input, not a fixed resampling grid.
+- **Thin first second.** Median 3 snapshots at or before 1 s; 66% of tests have 3 or more (sample: 55%). Tests with fewer than 2 snapshots at or before T are excluded **at that T only**: 8.8%, 1.0% and 0.5% at T = 1, 2, 3 s. The share excluded is reported for each T.
+- **Tests already over at T** (final `ElapsedTime` ≤ T) are also excluded at that T, since there's nothing left to predict, and counted separately: 26, 209 and 2,149 tests at T = 1, 2, 3 s, all fast early exits.
+- **Short tests.** In the sample, 42.5% of tests were short: median 4.5 s, 15 Mbps, 7.5 MB, and only 50 of 425 were the 250 MB early exit.
+  - **Keep:** full-length tests (final `ElapsedTime` 9–15.5 s) and early exits (final `BytesAcked` ≥ 240 MB). In the extract: 94,399 full-length tests (median 46 Mbps) and 17,601 shorter early exits (median 387 Mbps).
   - **Drop:** other short tests. They were cut off by the client or user, so they have no real "final" throughput.
-- **Zero or missing target (1.4%):** dropped. A 0 here means "missing", not a measured zero.
+- **Zero or missing target (1.4% of the sample):** dropped. A 0 here means "missing", not a measured zero.
 - **Units differ between fields** (µs vs ms, bytes/s vs bits/s). `data.py` converts everything to Mbps and ms in one place.
-- **Heavy-tailed target:** p10 / p50 / p90 / p99 = 1.1 / 23.8 / 208 / 766 Mbps. Model `log(Mbps)`.
+- **Heavy-tailed target:** p10 / p50 / p90 / p99 = 5.5 / 66 / 433 / 904 Mbps (sample: 1.1 / 23.8 / 208 / 766). The extract is faster than the sample. The filters drop the slow short tests and keep the fast early exits, but that isn't the whole story: full-length tests alone have a median of 46 Mbps. Model `log(Mbps)`.
 
 ### 3.5 Evidence from the feasibility check (Dec 11)
 
@@ -258,7 +258,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out,
 
 **Compared with TurboTest** (a separate paragraph in README "Results", not a row in the table above). TurboTest decides per test when to stop, and reports its error wherever it stopped, so its headline can't sit next to a fixed-T column. The fair comparison is **bytes saved against error**:
 - their headline (about 92% of bytes saved at 19% median relative error, ε = 15) next to the early-stop head's bytes saved and error at the same tolerance
-- the setup differences: raw TCP_INFO at 100 ms windows vs. the public `ndt7` table at about 430 ms; about 800k vs. about 110k training tests; adaptive stopping vs. fixed T
+- the setup differences: raw TCP_INFO at 100 ms windows vs. the public `ndt7` table at about 370 ms; about 800k vs. about 110k training tests; adaptive stopping vs. fixed T
 - if the early-stop head is cut, the paragraph gives their numbers and the differences, and says plainly there's no like-for-like figure
 
 ---
@@ -534,4 +534,4 @@ These also go into `AGENTS.md`.
 
 Answered Dec 11–12 and recorded in `docs/decisions.md`: data window (Oct 26–Nov 22), region (`us-east-1`), custom domain (Should), served model (validation winner), SageMaker (Could-tier), name (PathTrack).
 
-1. **Snapshot gaps:** why does the archive hold about 17 measurements per 10 s test instead of about 40? Doesn't block the build; worth a question on M-Lab Discuss for the README.
+1. **Snapshot gaps:** why does the archive hold about 27 measurements per full-length test (sample: 17) instead of about 40? Doesn't block the build; worth a question on M-Lab Discuss for the README.
