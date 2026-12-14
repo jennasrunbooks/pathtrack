@@ -29,7 +29,8 @@
       "Bash(pip3:*)",
       "Bash(uv pip:*)",
       "Read(./.env)",
-      "Read(./.env.*)",
+      "Read(./.env.local)",
+      "Read(./.env.*.local)",
       "Edit(./.github/**)",
       "Edit(./.claude/**)",
       "Edit(./product-spec.md)"

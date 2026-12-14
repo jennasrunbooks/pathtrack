@@ -39,3 +39,9 @@ Dated record of PathTrack decisions. Newest at the bottom.
 - **Decision:** deploy to kind with plain Helm: `make deploy-kind` installs three pinned releases (metrics-server, kube-prometheus-stack, the `pathtrack` chart).
 - **Why:** one environment and three releases don't need Helmfile. It's one less tool for the agents, CI and the Mac host, and plan line 13 is the first thing cut if time runs short. Helmfile can come back if the Could-tier EKS deploy or a fuller observability stack (Loki, Tempo) is added later.
 - **Also added:** metrics-server, which kind doesn't ship and the HPA needs (with `--kubelet-insecure-tls` on kind).
+
+## 2026-12-13: Dedicated AWS account, Terraform state in S3
+
+- **Account:** a dedicated `pathtrack` spoke account in Jenna's AWS Organization, used through an AWS CLI profile named `pathtrack`. Keeps PathTrack's resources, costs and permissions separate from everything else.
+- **State:** S3 in that account (`pt-tfstate-<suffix>`, key `pathtrack/terraform.tfstate`), with S3-native locking (`use_lockfile = true`) instead of a DynamoDB table. Created once by `scripts/bootstrap-state.sh` (`make bootstrap`): versioned, SSE-S3, public access blocked, bucket-owner-enforced, TLS-only, and it never prints the account ID. Terraform doesn't manage its own state bucket.
+- **Settings:** from a gitignored `.env` (`AWS_PROFILE`, `AWS_REGION`, `NAME_SUFFIX`, `BUDGET_EMAIL`). `make tf-init` passes the backend bucket and region; `make tf-plan` / `tf-apply` pass `TF_VAR_*`. No `backend.hcl` or `tfvars` files. Agents still only run `validate` with `-backend=false`.

@@ -293,6 +293,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out,
 | **kind + HPA** | **Should** (module 10) | Plain Helm, three pinned releases installed by `make deploy-kind`: **metrics-server** (kind doesn't ship it, and the HPA needs it; `--kubelet-insecure-tls` on kind), **kube-prometheus-stack** (values in `helm/values/monitoring.yaml`), and the chart `helm/charts/pathtrack` (Deployment, Service, HPA, probes, requests and limits); load test with `hey` or k6 showing the HPA scale out | Screenshots + the load-test output in `docs/images/` |
 | Local Docker | Must (containerization) | `make docker-build docker-run` | README "Docker" |
 
+- **AWS account and Terraform state (decided Dec 13):** everything lives in a dedicated `pathtrack` spoke account in Jenna's AWS Organization, used through an AWS CLI profile of the same name. Terraform state is in S3 in that account: bucket `pt-tfstate-<suffix>` (a global name, so no region in it), key `pathtrack/terraform.tfstate`, S3-native locking (`use_lockfile = true`, no DynamoDB table). The bucket is created once by `scripts/bootstrap-state.sh` (`make bootstrap`): versioned, SSE-S3, public access blocked, bucket-owner-enforced, TLS-only policy; it never prints the account ID. Settings come from a gitignored `.env` (`AWS_PROFILE=pathtrack`, `AWS_REGION=us-east-1`, `NAME_SUFFIX`, `BUDGET_EMAIL`), with `.env.example` committed. `make tf-init` passes the bucket and region as `-backend-config`, and `make tf-plan` / `make tf-apply` pass the rest as `TF_VAR_*`, so there's no `backend.hcl` or `tfvars` file. These four targets are host-only.
 - **Cost guardrails:** a $10/month AWS budget with an email alert at 50%; all resources tagged `project=pathtrack`. The Lambda stays up through peer review (Jan 11, or Jan 25 for Capstone 2).
 - **Region:** `us-east-1` (decided Dec 12). CloudFront only accepts ACM certificates from `us-east-1`, so keeping the Lambda there too means one region and one provider. Regional names follow the `pt-<component>-use1-<suffix>` pattern.
 - **Custom domain (Should, plan line 12):** `https://pathtrack.jennasrunbooks.com`.
@@ -343,7 +344,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 ├── notebook.ipynb          # course deliverable (root); the only notebook
 ├── train.py                # course deliverable (root)
 ├── predict.py              # course deliverable (root): FastAPI app
-├── Makefile                # extract, data, train, onnx, serve, test, lint, typecheck, docker-build, docker-run, ecr-push, tf-check, helm-lint, kind-up, deploy-kind, loadtest, down
+├── Makefile                # extract, data, train, onnx, serve, test, lint, typecheck, docker-build, docker-run, ecr-push, bootstrap, tf-init, tf-plan, tf-apply, tf-check, helm-lint, kind-up, deploy-kind, loadtest, down
 ├── pyproject.toml, uv.lock, .python-version
 ├── sql/extract.sql         # BigQuery extract (run in measurement-lab, via make extract)
 ├── data/
@@ -376,6 +377,8 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 │   ├── agent-team.md       # roles, issue → PR flow, parallel-agent rules, access
 │   ├── decisions.md        # go/no-go record + later decisions, dated
 │   └── proposed-workflows/ # agent-proposed .github/ files; a human moves them
+├── scripts/bootstrap-state.sh  # creates the S3 state bucket (make bootstrap; Jenna, host only)
+├── .env.example            # names of the host settings; the real .env is gitignored
 ├── spike/                  # go/no-go: feasibility.sql, feasibility.sh, feasibility_check.py, sample_1k.json
 ├── .claude/                # human-owned: guardrails, hooks, qa-reviewer agent
 ├── .devcontainer/          # dev environment
@@ -441,7 +444,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 |---|---|---|---|---|---|
 | 1 | M | Go/no-go | M-Lab access; schema check; 1k-test pull; checks; decision logged | Fri Dec 11 | Done (Dec 11) |
 | 2 | M | Repo access | `jennasrunbooks/pathtrack` created; `jksprattler-agent` fine-grained PAT scoped to it; `dev-agent` env updated | Sat Dec 12 | Done (Dec 12) |
-| 3 | M | Scaffold | `product-spec.md`, `README.md` and `REVIEWING.md` drafts (_TBD_ sections filled by later lines), `AGENTS.md`, `docs/agent-team.md`, `docs/decisions.md`, `LICENSE`, `.gitignore`, `.devcontainer/`, `pyproject.toml` (groups, `[build-system]`, ruff, pyright), `src/pathtrack/__init__.py`, `uv.lock`, `Makefile` skeleton; `spike/` moved in; **PR CI** (path-aware, `ci-ok`), branch protection, Dependabot (uv, github-actions, docker, terraform); labels + milestone | Sun Dec 13 | ☐ |
+| 3 | M | Scaffold | `product-spec.md`, `README.md` and `REVIEWING.md` drafts (_TBD_ sections filled by later lines), `AGENTS.md`, `docs/agent-team.md`, `docs/decisions.md`, `LICENSE`, `.gitignore`, `.devcontainer/`, `pyproject.toml` (groups, `[build-system]`, ruff, pyright), `src/pathtrack/__init__.py`, `uv.lock`, `Makefile` skeleton; `spike/` moved in; **PR CI** (path-aware, `ci-ok`), branch protection, Dependabot (uv, github-actions, docker, terraform); labels + milestone | Sun Dec 13 | Done (Dec 13) |
 | 4 | M | Extract | `sql/extract.sql` (filters from Section 3.4, first 3 s only, final bytes and time); `src/pathtrack/extract.py` + `make extract` with dry run and byte cap; `make data` (verifies `SHA256SUMS`); Jenna runs the extract; Parquet + `SHA256SUMS` + `ATTRIBUTION.md` + `data/README.md` committed | Tue Dec 15 | ☐ |
 | 5 | M | Shared library | `data.py`, `features.py` (cut at T, sequence + aggregate), `evaluation.py` (time split, ASN hold-out, metrics); split-leakage test; feature parity fixture | Wed Dec 16 | ☐ |
 | 6 | M | Notebook: EDA | Section 9 EDA list; baselines A and B by T | Fri Dec 18 | ☐ |
@@ -465,9 +468,9 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 
 | Job | Runs when the PR touches | Does |
 |---|---|---|
-| `lint` | `**/*.py`, `*.ipynb`, `pyproject.toml`, `uv.lock` | `make lint`, `make typecheck` |
+| `lint` | `**/*.py`, `*.ipynb`, `pyproject.toml`, `uv.lock` | `uv lock --check` (with `UV_FROZEN` unset, or it only validates), `make lint`, `make typecheck` |
 | `test` | `src/**`, `tests/**`, `train.py`, `predict.py`, `pyproject.toml`, `uv.lock`, `data/**`, `models/**`, `examples/**` | `uv sync --frozen --group train`, `pytest` |
-| `docker` | `Dockerfile`, `src/**`, `predict.py`, `pyproject.toml`, `uv.lock`, `models/**`, `web/**` | `docker build` (no push) |
+| `docker` | `Dockerfile`, `.dockerignore`, `src/**`, `predict.py`, `pyproject.toml`, `uv.lock`, `models/**`, `web/**`, `examples/**` | `docker build` (no push) |
 | `terraform` | `terraform/**` | `terraform fmt -check`, `terraform validate`, `tflint` with the AWS ruleset from `terraform/.tflint.hcl` (no plan, no credentials) |
 | `helm` | `helm/**` | `helm lint`, `helm template` |
 | `ci-ok` | always | passes if every job passed or was skipped |
@@ -488,12 +491,13 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | Training/serving skew | One `features.py`; feature parity and ONNX parity tests |
 | Lambda image too large or slow to start | ONNX Runtime only, no torch or xgboost in the image; 512 MB memory; measure cold start and report it |
 | AWS cost | Function URL (no API Gateway); reserved concurrency 5; budget alert; kind runs locally |
-| Plagiarism rules | All code written for this repo; patterns re-used, not code; M-Lab and TurboTest credited |
+| Plagiarism rules | Project code written for this repo; patterns re-used, not code; M-Lab and TurboTest credited |
 
 ---
 
 ## 12. Could-tier and stretch (after submission)
 
+- **ShellCheck for `scripts/`** (decided Dec 13): add `scripts/**` to CI with a ShellCheck step, so maintainer scripts like `bootstrap-state.sh` get checked. Not plan work before submission.
 - **ndt7 probe CronJob** (on kind or EKS): runs real ndt7 downloads rarely, stops early on the model's decision, and records predicted vs. actual throughput and bytes saved. Respect M-Lab's fair-use guidance.
 - **EKS** deployment of the Helm chart (record, then destroy the same day).
 - **KServe** InferenceService for the ONNX model; canary between two models.
