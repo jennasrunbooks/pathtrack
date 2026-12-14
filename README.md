@@ -36,6 +36,8 @@ PathTrack learns the gap. From only the first *T* seconds of the server's TCP an
 
 ## Data
 
+**What a test is.** In an M-Lab speed test, one of M-Lab's servers sends data to the user over a single TCP connection for about 10 seconds, much like an `iperf` run. While it sends, the server snapshots the connection's kernel state about four times a second: what `ss -ti` would show (bytes acknowledged, RTT, congestion window, retransmissions, BBR's bandwidth estimate). M-Lab publishes every test, its snapshots and its final average speed in BigQuery, about 6 million rows a day. PathTrack's inputs are a test's first 1–3 seconds of snapshots; the answer it learns to predict is the final average speed.
+
 **M-Lab NDT** (ndt7 protocol), download tests from Oct 26–Nov 22, 2026, from M-Lab's public BigQuery dataset (`measurement-lab.ndt.ndt7`). Licensed **CC0 1.0**.
 
 - **Per test:** the final mean throughput (the target), the client's country and network (ASN), and the server's measurements during the test.
@@ -44,7 +46,7 @@ PathTrack learns the gap. From only the first *T* seconds of the server's TCP an
 
 **What's in this repo:**
 - **[`data/`](data/):** the extracted tests and measurements as Parquet, with `SHA256SUMS`. They're committed, so the notebook and `train.py` run without BigQuery. Citation and license: [`ATTRIBUTION.md`](data/ATTRIBUTION.md).
-- **The query** is [`sql/extract.sql`](sql/extract.sql). Rebuilding the data needs a Google account in M-Lab's Discuss group; see [`data/README.md`](data/README.md). Reviewers don't need to.
+- **The query** is [`sql/extract.sql`](sql/extract.sql). [`data/README.md`](data/README.md) explains step by step how the files are built, and what every column means. Rebuilding them needs a Google account in M-Lab's Discuss group; reviewers don't need to.
 
 ## Approach
 
