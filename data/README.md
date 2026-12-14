@@ -11,7 +11,7 @@ PathTrack trains and evaluates on M-Lab ndt7 download tests, committed here as P
 **The extract, one day at a time** ([`sql/extract.sql`](../sql/extract.sql), run by `make extract`):
 
 1. **Read only the needed columns.** BigQuery bills by the columns read, not the rows. One day cost 9.7 GB on average (8.1–11.2 GB), 271.9 GB for all 28 days.
-2. **Filter.** Keep download tests that ran their full length or stopped at M-Lab's 250 MB cap; drop tests the user cut short and tests with no recorded speed. On Oct 26, 2026, a trial count went from 6.4 million rows to 3.7 million downloads to 2.5 million usable tests.
+2. **Filter.** Keep download tests that ran their full length or stopped at M-Lab's 250 MB cap; drop tests the user cut short and tests with no recorded speed. On Oct 26, 2026, the maintainer's one-day count query (run Dec 14) went from 6.4 million rows to 3.7 million downloads to 2.5 million usable tests.
 3. **Sample 4,000 tests per day, repeatably:** sort by a hash of the test ID and take the first 4,000, so the same run always picks the same tests.
 4. **Keep only what the model may use:** each test's first 3 seconds of snapshots (the inputs) and its final average speed (the target), plus its final duration and bytes for the filter. That's 8.9 snapshots per test on average.
 5. **Cache each day** as `raw/<day>.json` (gitignored), so an interrupted run resumes where it stopped.
