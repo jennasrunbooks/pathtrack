@@ -16,7 +16,7 @@ All shared code lives in `src/pathtrack/`, installed as an editable package by `
 
 | Module | Owns | Doesn't do |
 |---|---|---|
-| `data.py` | loading Parquet, unit conversion (to s, ms, Mbps), filters | features, splits |
+| `data.py` | loading Parquet, unit conversion (to s, ms, Mbps), filters, the ndt7 JSON loader, per-T exclusions (`features_table` calls `features.features_at` and counts tests already over or with too few snapshots) | feature formulas, splits, metrics |
 | `features.py` | the only feature code: cut at T, snapshot sequences (GRU), aggregates (XGBoost, MLP). NumPy only, so serving can import it | pandas, model code |
 | `evaluation.py` | the only split and metric code: time split, ASN hold-out, median relative error by T | random splits |
 | `models.py` | baselines, MLP and GRU definitions | training loops for serving |
