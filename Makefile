@@ -8,6 +8,13 @@ SHELL := /bin/bash
 TF_DIR     := terraform
 CHART_DIR  := helm/charts/pathtrack
 
+# Extract window (product-spec.md §3.6) and per-day guards. MAX_GB and PER_DAY
+# can be overridden on the command line, e.g. `MAX_GB=80`.
+EXTRACT_START := 2026-10-26
+EXTRACT_END   := 2026-11-22
+MAX_GB        ?= 60
+PER_DAY       ?= 4000
+
 # $(call not_yet,<plan line>)
 not_yet = echo "not yet: plan line $(1)" >&2; exit 1
 
@@ -28,8 +35,8 @@ lint: ## Ruff lint + format check
 typecheck: ## basedpyright (reads [tool.pyright])
 	uv run basedpyright
 
-test: ## Unit tests
-	uv run pytest
+test: ## Unit tests (needs the train group: pyarrow)
+	uv run --group train pytest
 
 tf-check: ## Terraform fmt, validate and tflint (no credentials, no plan)
 	@if [ ! -d $(TF_DIR) ]; then \
@@ -55,13 +62,19 @@ helm-lint: ## helm lint + helm template (no cluster)
 	helm lint $(CHART_DIR); \
 	helm template $(CHART_DIR) >/dev/null
 
-# --- Data and model (stubs) --------------------------------------------------
+# --- Data ---------------------------------------------------------------------
 
+# Host only: needs the maintainer's Google login and the bq CLI. On the Mac:
+# UV_PROJECT_ENVIRONMENT=.venv-mac, so uv doesn't touch the Linux .venv.
 extract: ## BigQuery extract (maintainer only, on the host)
-	@$(call not_yet,4)
+	uv run --group train python -m pathtrack.extract \
+		--start $(EXTRACT_START) --end $(EXTRACT_END) \
+		--max-gb $(MAX_GB) --per-day $(PER_DAY)
 
 data: ## Verify the committed Parquet against SHA256SUMS
-	@$(call not_yet,4)
+	uv run python -m pathtrack.checksums data
+
+# --- Model (stubs) -------------------------------------------------------------
 
 train: ## Train the chosen model, export ONNX, write models/ + web/results.json
 	@$(call not_yet,9)
