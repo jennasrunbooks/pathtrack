@@ -158,7 +158,7 @@ From the 1,000-test sample of 2025-06-01 (Section 3.5):
   - `data/raw/` (gitignored): the per-day JSON from BigQuery.
   - `data/pathtrack_tests.parquet` and `data/pathtrack_snapshots.parquet` (**committed**, one row per test and one row per snapshot), with `data/SHA256SUMS` and `data/ATTRIBUTION.md`. Expected size is tens of MB. If it's over 50 MB, attach it to a GitHub release instead and `make data` downloads and verifies it.
   - `data/README.md`: the query, the window, the filters, row counts per split, checksums.
-- **Reviewers never need BigQuery.** `make data` verifies the committed files; `make extract` (Jenna only) rebuilds them.
+- **Reviewers never need BigQuery.** `make data` verifies the committed files (`python -m pathtrack.checksums data`, standard library only, so it runs after a plain `uv sync`); `make extract` (Jenna only) rebuilds them.
 
 ---
 
@@ -289,7 +289,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out,
 
 | Target | Tier | How | Evidence for reviewers |
 |---|---|---|---|
-| **AWS Lambda** | **Must** (cloud deployment, module 9) | Same image with the AWS Lambda Web Adapter extension, in ECR. **Function URL** (no API Gateway), auth `NONE`, reserved concurrency 5, 512 MB, 7-day log retention. Terraform in `terraform/`, names prefixed `pt-` | Live URL in README + `REVIEWING.md`; screenshot |
+| **AWS Lambda** | **Must** (cloud deployment, module 9) | Same image with the AWS Lambda Web Adapter extension, in ECR. **Function URL** (no API Gateway), auth `NONE`, reserved concurrency 5, 512 MB, `arm64` architecture (the image is built on Jenna's Apple Silicon Mac), 7-day log retention. Terraform in `terraform/`, names prefixed `pt-` | Live URL in README + `REVIEWING.md`; screenshot |
 | **kind + HPA** | **Should** (module 10) | Plain Helm, three pinned releases installed by `make deploy-kind`: **metrics-server** (kind doesn't ship it, and the HPA needs it; `--kubelet-insecure-tls` on kind), **kube-prometheus-stack** (values in `helm/values/monitoring.yaml`), and the chart `helm/charts/pathtrack` (Deployment, Service, HPA, probes, requests and limits); load test with `hey` or k6 showing the HPA scale out | Screenshots + the load-test output in `docs/images/` |
 | Local Docker | Must (containerization) | `make docker-build docker-run` | README "Docker" |
 
@@ -401,7 +401,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | Verify data | `make data` |
 | Train + export | `uv run python train.py` (writes `models/` and `web/results.json`) |
 | Serve locally | `uv run uvicorn predict:app --port 8080` |
-| Lint / types / tests | `make lint` · `make typecheck` · `make test` |
+| Lint / types / tests | `make lint` · `make typecheck` · `make test` (runs with `--group train`; tests import pyarrow) |
 
 **Dependency groups** keep the service image small enough for Lambda:
 

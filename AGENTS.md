@@ -106,11 +106,11 @@ Run everything from the repo root inside the devcontainer. Prefer `make` targets
 | Task | Command |
 |---|---|
 | Install / sync the environment | `uv sync --group train` (service-only work: `uv sync`) |
-| Unit tests (fast; run before every commit) | `make test` (`uv run pytest`) |
+| Unit tests (fast; run before every commit) | `make test` (`uv run --group train pytest`; tests import pyarrow) |
 | Lint + format check | `make lint` (`uv run ruff check .` and `uv run ruff format --check .`) |
 | Type check | `make typecheck` (`uv run basedpyright`) |
 | Auto-fix lint and formatting | `uv run ruff check --fix .` and `uv run ruff format .` |
-| Verify the committed data | `make data` (checks `data/` against `SHA256SUMS`) |
+| Verify the committed data | `make data` (`python -m pathtrack.checksums data`; standard library only, checks `data/` against `SHA256SUMS`) |
 | Train + export the final model | `make train` (`uv run python train.py`) |
 | Re-run the notebook top to bottom | `uv run jupyter nbconvert --to notebook --execute --inplace notebook.ipynb` |
 | Serve locally | `make serve` (`uv run uvicorn predict:app --port 8080`) |
