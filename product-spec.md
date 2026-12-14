@@ -85,7 +85,7 @@
   - dry-runs first and stops over a byte limit,
   - sets `--maximum_bytes_billed` as a hard cap,
   - writes results to local files, never to a BigQuery table.
-- **Size:** one day of the columns we use scans about **39.8 GB**, and the full 28-day extract about 1.1 TB. M-Lab's per-user daily limit is far above that, so it isn't a constraint.
+- **Size:** the extract reads about **9.7 GB per day** (8.1–11.2 GB; less on weekends) and **271.9 GB for all 28 days** (run Dec 14). The go/no-go spike read 39.8 GB per day, most likely because it took `ARRAY_LENGTH` of the whole measurement array (not verified); the extract names only the fields it needs. M-Lab's per-user daily limit is far above this, so it isn't a constraint.
 - **Who runs queries:** **Jenna only, from the Mac host.** Agents have no Google credentials. Everything downstream of the extract runs on committed files.
 
 ### 3.3 What we use
@@ -119,6 +119,7 @@ From the 1,000-test sample of 2025-06-01 (Section 3.5):
 
 - **Fewer snapshots than the spec suggests.** The server aims for one every 250 ms on average (25–625 ms), but the archive holds a median of **17 per test** (2.32 per second, median gap 299 ms, p90 651 ms). Some snapshots seem not to be saved; the cause isn't verified. **Consequence:** features use the raw, unevenly spaced snapshots with Δt as an input, not a fixed resampling grid.
 - **Thin first second.** Median 3 snapshots before 1 s; 55% of tests have 3 or more. Tests with fewer than 2 snapshots at or before T are excluded **at that T only**, and the share excluded is reported for each T.
+- **Tests already over at T** (final `ElapsedTime` ≤ T) are also excluded at that T, since there's nothing left to predict, and counted separately. In the one-day trial (Oct 26, Dec 14): 1, 5 and 78 of 4,000 tests at T = 1, 2, 3 s, all fast early exits.
 - **Short tests (42.5% of the sample):** median 4.5 s, 15 Mbps, 7.5 MB. Only 50 of 425 were the 250 MB early exit.
   - **Keep:** full-length tests (final `ElapsedTime` 9–15.5 s) and early exits (final `BytesAcked` ≥ 240 MB).
   - **Drop:** other short tests. They were cut off by the client or user, so they have no real "final" throughput.
@@ -158,7 +159,7 @@ From the 1,000-test sample of 2025-06-01 (Section 3.5):
   - `data/raw/` (gitignored): the per-day JSON from BigQuery.
   - `data/pathtrack_tests.parquet` and `data/pathtrack_snapshots.parquet` (**committed**, one row per test and one row per snapshot), with `data/SHA256SUMS` and `data/ATTRIBUTION.md`. Expected size is tens of MB. If it's over 50 MB, attach it to a GitHub release instead and `make data` downloads and verifies it.
   - `data/README.md`: the query, the window, the filters, row counts per split, checksums.
-- **Reviewers never need BigQuery.** `make data` verifies the committed files; `make extract` (Jenna only) rebuilds them.
+- **Reviewers never need BigQuery.** `make data` verifies the committed files (`python -m pathtrack.checksums data`, standard library only, so it runs after a plain `uv sync`); `make extract` (Jenna only) rebuilds them.
 
 ---
 
@@ -289,7 +290,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out,
 
 | Target | Tier | How | Evidence for reviewers |
 |---|---|---|---|
-| **AWS Lambda** | **Must** (cloud deployment, module 9) | Same image with the AWS Lambda Web Adapter extension, in ECR. **Function URL** (no API Gateway), auth `NONE`, reserved concurrency 5, 512 MB, 7-day log retention. Terraform in `terraform/`, names prefixed `pt-` | Live URL in README + `REVIEWING.md`; screenshot |
+| **AWS Lambda** | **Must** (cloud deployment, module 9) | Same image with the AWS Lambda Web Adapter extension, in ECR. **Function URL** (no API Gateway), auth `NONE`, reserved concurrency 5, 512 MB, `arm64` architecture (the image is built on Jenna's Apple Silicon Mac), 7-day log retention. Terraform in `terraform/`, names prefixed `pt-` | Live URL in README + `REVIEWING.md`; screenshot |
 | **kind + HPA** | **Should** (module 10) | Plain Helm, three pinned releases installed by `make deploy-kind`: **metrics-server** (kind doesn't ship it, and the HPA needs it; `--kubelet-insecure-tls` on kind), **kube-prometheus-stack** (values in `helm/values/monitoring.yaml`), and the chart `helm/charts/pathtrack` (Deployment, Service, HPA, probes, requests and limits); load test with `hey` or k6 showing the HPA scale out | Screenshots + the load-test output in `docs/images/` |
 | Local Docker | Must (containerization) | `make docker-build docker-run` | README "Docker" |
 
@@ -401,7 +402,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | Verify data | `make data` |
 | Train + export | `uv run python train.py` (writes `models/` and `web/results.json`) |
 | Serve locally | `uv run uvicorn predict:app --port 8080` |
-| Lint / types / tests | `make lint` · `make typecheck` · `make test` |
+| Lint / types / tests | `make lint` · `make typecheck` · `make test` (runs with `--group train`; tests import pyarrow) |
 
 **Dependency groups** keep the service image small enough for Lambda:
 
