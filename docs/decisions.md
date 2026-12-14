@@ -45,3 +45,8 @@ Dated record of PathTrack decisions. Newest at the bottom.
 - **Account:** a dedicated `pathtrack` spoke account in Jenna's AWS Organization, used through an AWS CLI profile named `pathtrack`. Keeps PathTrack's resources, costs and permissions separate from everything else.
 - **State:** S3 in that account (`pt-tfstate-<suffix>`, key `pathtrack/terraform.tfstate`), with S3-native locking (`use_lockfile = true`) instead of a DynamoDB table. Created once by `scripts/bootstrap-state.sh` (`make bootstrap`): versioned, SSE-S3, public access blocked, bucket-owner-enforced, TLS-only, and it never prints the account ID. Terraform doesn't manage its own state bucket.
 - **Settings:** from a gitignored `.env` (`AWS_PROFILE`, `AWS_REGION`, `NAME_SUFFIX`, `BUDGET_EMAIL`). `make tf-init` passes the backend bucket and region; `make tf-plan` / `tf-apply` pass `TF_VAR_*`. No `backend.hcl` or `tfvars` files. Agents still only run `validate` with `-backend=false`.
+
+## 2026-12-13: Lambda on arm64
+
+- **Decision:** the Lambda function uses the `arm64` architecture (Graviton).
+- **Why:** the image is built on the maintainer's Apple Silicon Mac, which builds arm64 natively, so there's no cross-build; arm64 Lambda is also cheaper per GB-second. ONNX Runtime ships Linux arm64 wheels.
