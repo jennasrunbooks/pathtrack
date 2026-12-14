@@ -85,7 +85,7 @@
   - dry-runs first and stops over a byte limit,
   - sets `--maximum_bytes_billed` as a hard cap,
   - writes results to local files, never to a BigQuery table.
-- **Size:** one day of the columns we use scans about **39.8 GB**, and the full 28-day extract about 1.1 TB. M-Lab's per-user daily limit is far above that, so it isn't a constraint.
+- **Size:** the extract reads about **9.7 GB per day** (8.1–11.2 GB; less on weekends) and **271.9 GB for all 28 days** (run Dec 14). The go/no-go spike read 39.8 GB per day, most likely because it took `ARRAY_LENGTH` of the whole measurement array (not verified); the extract names only the fields it needs. M-Lab's per-user daily limit is far above this, so it isn't a constraint.
 - **Who runs queries:** **Jenna only, from the Mac host.** Agents have no Google credentials. Everything downstream of the extract runs on committed files.
 
 ### 3.3 What we use
