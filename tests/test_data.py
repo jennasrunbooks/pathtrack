@@ -1,0 +1,174 @@
+"""data.py: unit conversions, filter re-checks, the ndt7 JSON loader, no pandas."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from pathtrack import data
+from pathtrack.features import SNAPSHOT_FIELDS
+
+MINI = Path(__file__).parent / "fixtures" / "mini"
+
+
+def _raw_row(**over) -> dict[str, np.ndarray]:
+    row = {k: 0 for k in data.RAW_TO_CANONICAL}
+    row.update(over)
+    return {k: np.asarray([v]) for k, v in row.items()}
+
+
+def test_unit_conversions_on_known_values() -> None:
+    s = data.convert_raw(
+        _raw_row(
+            t_us=1_500_000,
+            rtt_us=42_500,
+            rttvar_us=1_000,
+            minrtt_us=20_000,
+            bbr_minrtt_us=19_000,
+            rwnd_limited_us=250_000,
+            sndbuf_limited_us=125_000,
+            busy_time_us=1_400_000,
+            delivery_rate_Bps=1_250_000,  # 10 Mbps
+            bbr_bw_Bps=12_500_000,  # 100 Mbps
+            bytes_acked=3_000_000,
+            snd_cwnd=64,
+            ca_state=3,
+        )
+    )
+    assert list(s) == list(SNAPSHOT_FIELDS)
+    expected = {
+        "t_s": 1.5,
+        "rtt_ms": 42.5,
+        "rttvar_ms": 1.0,
+        "min_rtt_ms": 20.0,
+        "bbr_min_rtt_ms": 19.0,
+        "rwnd_limited_s": 0.25,
+        "sndbuf_limited_s": 0.125,
+        "busy_s": 1.4,
+        "delivery_rate_mbps": 10.0,
+        "bbr_bw_mbps": 100.0,
+        "bytes_acked": 3_000_000.0,
+        "cwnd": 64.0,
+    }
+    for k, v in expected.items():
+        assert s[k][0] == pytest.approx(v), k
+    assert s["ca_state"].dtype == np.int64 and s["ca_state"][0] == 3
+
+
+def test_convert_raw_sorts_by_time() -> None:
+    raw = {k: np.asarray([2, 1]) for k in data.RAW_TO_CANONICAL}
+    raw["t_us"] = np.asarray([2_000_000, 1_000_000])
+    raw["bytes_acked"] = np.asarray([200, 100])
+    s = data.convert_raw(raw)
+    np.testing.assert_array_equal(s["t_s"], [1.0, 2.0])
+    np.testing.assert_array_equal(s["bytes_acked"], [100.0, 200.0])
+
+
+def test_load_fixture_units_and_checks() -> None:
+    tests = data.load_tests(MINI)
+    snaps = data.load_snapshots(MINI)
+    data.check_snapshots(snaps, tests)
+    assert isinstance(tests["date"].iloc[0], date)
+    assert str(tests["asn"].dtype) == "Int64"
+    assert np.count_nonzero(tests["asn"].isna().to_numpy()) == 3
+    assert (tests["final_elapsed_s"].to_numpy() < 20).all()
+    assert (snaps["t_s"].to_numpy() <= 3.0).all()
+    raw = pd.read_parquet(MINI / data.SNAPSHOTS_FILE).sort_values(["id", "t_us"])
+    np.testing.assert_allclose(snaps["rtt_ms"], raw["rtt_us"] / 1000)
+    np.testing.assert_allclose(snaps["bbr_bw_mbps"], raw["bbr_bw_Bps"] * 8 / 1e6)
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "message"),
+    [
+        ("mean_throughput_mbps", 0.0, "zero or missing targets"),
+        ("mean_throughput_mbps", np.nan, "zero or missing targets"),
+        ("final_elapsed_s", 5.0, "short tests"),
+        ("date", date(2026, 11, 23), "dates outside"),
+    ],
+)
+def test_check_tests_fails_loudly(column, value, message) -> None:
+    tests = data.load_tests(MINI)
+    bad = tests.copy()
+    # Make the first test break one filter (5 s is short unless it hit 240 MB).
+    bad["final_bytes_acked"] = 1_000
+    bad["final_elapsed_s"] = 10.0
+    bad.loc[0, column] = value
+    with pytest.raises(data.DataError, match=message):
+        data.check_tests(bad)
+
+
+def test_check_tests_catches_duplicate_ids() -> None:
+    tests = data.load_tests(MINI)
+    with pytest.raises(data.DataError, match="duplicate ids"):
+        data.check_tests(pd.concat([tests, tests.iloc[:1]]))
+
+
+def test_check_snapshots_fails_loudly() -> None:
+    tests = data.load_tests(MINI)
+    snaps = data.load_snapshots(MINI)
+    late = snaps.copy()
+    late.loc[0, "t_s"] = 3.5
+    with pytest.raises(data.DataError, match=r"outside \(0, 3\]"):
+        data.check_snapshots(late)
+    with pytest.raises(data.DataError, match="n_snap_3s"):
+        data.check_snapshots(snaps.iloc[1:], tests)
+
+
+def test_snapshots_by_test_matches_n_snap(tmp_path) -> None:
+    tests = data.load_tests(MINI)
+    by_id = data.snapshots_by_test(data.load_snapshots(MINI))
+    assert set(by_id) == set(tests["id"])
+    for tid, n in zip(tests["id"], tests["n_snap_3s"], strict=True):
+        assert len(by_id[tid]["t_s"]) == n
+        assert (np.diff(by_id[tid]["t_s"]) >= 0).all()
+
+
+def test_ended_by() -> None:
+    tests = pd.DataFrame({"final_elapsed_s": [0.9, 1.0, 1.01, 10.0]})
+    np.testing.assert_array_equal(data.ended_by(tests, 1.0), [True, True, False, False])
+
+
+def _measurement(t_us: int, **tcp) -> dict:
+    block = {k: 1 for _, k in data.NDT7_TO_RAW.values()}
+    block.update(ElapsedTime=t_us, **tcp)
+    return {"TCPInfo": block, "BBRInfo": {"BW": 125_000, "MinRTT": 10_000}}
+
+
+def test_snapshots_from_ndt7_skips_appinfo_and_sorts() -> None:
+    ms = [
+        {"AppInfo": {"NumBytes": 10, "ElapsedTime": 5}},
+        _measurement(800_000, BytesAcked=2000),
+        _measurement(300_000, BytesAcked=1000),
+    ]
+    s = data.snapshots_from_ndt7(ms)
+    np.testing.assert_array_equal(s["t_s"], [0.3, 0.8])
+    np.testing.assert_array_equal(s["bytes_acked"], [1000, 2000])
+    np.testing.assert_allclose(s["bbr_bw_mbps"], [1.0, 1.0])
+
+
+def test_snapshots_from_ndt7_missing_bbr_is_zero_missing_tcp_raises() -> None:
+    m = _measurement(500_000)
+    del m["BBRInfo"]
+    s = data.snapshots_from_ndt7([m])
+    assert s["bbr_bw_mbps"][0] == 0.0
+    bad = _measurement(500_000)
+    del bad["TCPInfo"]["RTT"]
+    with pytest.raises(ValueError, match="TCPInfo.RTT"):
+        data.snapshots_from_ndt7([bad])
+
+
+def test_import_data_does_not_load_pandas() -> None:
+    """predict.py imports pathtrack.data; the service image has no pandas."""
+    code = (
+        "import sys, pathtrack.data, pathtrack.features, pathtrack.evaluation; "
+        "bad = {'pandas', 'torch', 'sklearn', 'xgboost'} & set(sys.modules); "
+        "assert not bad, bad"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

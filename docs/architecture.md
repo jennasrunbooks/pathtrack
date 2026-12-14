@@ -23,7 +23,49 @@ All shared code lives in `src/pathtrack/`, installed as an editable package by `
 | `extract.py` | `make extract`: dry run, byte cap, per-day pull | runs in CI or in the devcontainer |
 | `checksums.py` | `make data`: writes and verifies `data/SHA256SUMS`. Standard library only, so it runs without the `train` group | reads Parquet contents |
 
-_TBD (plan lines 4 and 5): public functions and their inputs and outputs, with units._
+### Public functions (plan line 5)
+
+Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. A **`Snapshots`** is one test's server measurements as a `dict[str, np.ndarray]` with the keys in `features.SNAPSHOT_FIELDS` (`t_s`, `bytes_acked`, `rtt_ms`, `rttvar_ms`, `min_rtt_ms`, `cwnd`, `total_retrans`, `bytes_retrans`, `ca_state`, `rwnd_limited_s`, `sndbuf_limited_s`, `busy_s`, `delivery_rate_mbps`, `bbr_bw_mbps`, `bbr_min_rtt_ms`), sorted by `t_s`.
+
+**`pathtrack.data`** (pandas, imported inside the functions that use it, so `import pathtrack.data` works in the service image)
+
+| Function | Input | Output |
+|---|---|---|
+| `load_tests(data_dir=None, check=True)` | `data/pathtrack_tests.parquet` | DataFrame, one row per test: `id`, `date` (`datetime.date`), `mean_throughput_mbps` (target, Mbps), `asn` (`Int64`, nullable), `country`, `final_elapsed_s` (s) and `final_bytes_acked` (bytes), the last two for filters only. Raises `DataError` if a row breaks spec §3.4 |
+| `load_snapshots(data_dir=None, check=True)` | `data/pathtrack_snapshots.parquet` (µs, bytes/s) | DataFrame: `id` + `SNAPSHOT_FIELDS` in canonical units, sorted by `id`, `t_s` |
+| `check_tests(tests)`, `check_snapshots(snaps, tests=None)` | DataFrames above | nothing, or `DataError` naming every broken filter |
+| `snapshots_by_test(snaps)` | snapshot DataFrame | `dict[id, Snapshots]` |
+| `convert_raw(raw)` | dict of raw columns in M-Lab units (µs, bytes/s) | `Snapshots`. The one unit conversion, used by both loaders |
+| `snapshots_from_ndt7(measurements)` | list of ndt7 server measurements (`TCPInfo`, `BBRInfo` blocks; µs, bytes/s) | `Snapshots`, identical to the Parquet path (parity test) |
+| `ended_by(tests, T)` | tests DataFrame, T in s | bool array: the test was over at T (final time ≤ T), so it's excluded at T |
+| `features_table(tests, snaps_by_id, T)` | tests of one split, `dict[id, Snapshots]`, T in s | `FeatureTable`: kept `ids`, `rows` (`Features`), `countries`, `y_mbps`, and the counts `n_total`, `n_test_over`, `n_too_few` (`.exclusions` for `report_by_t`) |
+| `countries_of(tests)` | tests DataFrame | one country code (or `None`) per test, for `fit_feature_spec` |
+
+**`pathtrack.features`** (NumPy and the standard library only; a test checks the imports)
+
+| Function / name | Input | Output |
+|---|---|---|
+| `T_VALUES`, `MIN_SNAPSHOTS` | | `(1.0, 2.0, 3.0)` s; 2 |
+| `SEQUENCE_FEATURE_NAMES` | | 19 per-snapshot columns: `t`, `dt` (s), `tput_cum`, `tput_inst`, `bbr_bw`, `delivery_rate` (log1p Mbps), `rtt`, `rttvar`, `min_rtt` (ms), `rtt_ratio`, `cwnd` (log1p packets), `retrans_rate`, `rwnd_limited_frac`, `sndbuf_limited_frac`, `ca_open` … `ca_loss` (one-hot) |
+| `AGGREGATE_NUMERIC_NAMES` | | 26 columns: `last_<each sequence feature>`, `tput_inst_max`, `tput_inst_slope`, `bbr_bw_max`, `bbr_bw_slope` (log1p Mbps, per s for slopes), `n_snapshots`, `dt_mean` (s), `T` (s) |
+| `cut_at(snapshots, T)` | `Snapshots`, T in s | `Snapshots` with `t_s ≤ T` only |
+| `sequence_features(snapshots)` | cut `Snapshots` | float64 `(n, 19)` |
+| `aggregate_features(sequence, T)` | `(n ≥ 2, 19)` array | float64 `(26,)` |
+| `features_at(snapshots, T)` | `Snapshots` (cut inside), T in s | `Features(T, sequence, aggregate)` or `Excluded(T, "too_few_snapshots", n)` when fewer than 2 snapshots are at or before T |
+| `fit_feature_spec(rows, train_countries)` | training-split `Features` at every T; one country per training test | JSON-ready dict for `models/feature_spec.json`: feature names, means and stds (one-hot columns 0 and 1), top-30 `countries` |
+| `encode(features, country, spec)` | `Features`, country code or `None`, the spec | `(sequence, aggregate)`, standardized. `aggregate` ends with the country one-hot (top 30, then `other`) |
+
+**`pathtrack.evaluation`** (pandas for the splits; metrics take arrays)
+
+| Function | Input | Output |
+|---|---|---|
+| `asn_bucket(asn)`, `is_holdout_asn(asn)` | ASN (int) or missing | SHA-256 of the decimal string (`"none"` if missing) mod 100; held out if < 10 |
+| `asn_holdout(tests)` | tests DataFrame with `asn` | `(kept, held_out)` |
+| `holdout_summary(held_out)` | hold-out DataFrame | `HoldoutSummary`: tests, ASNs, null-ASN tests, largest ASN and its share |
+| `time_split(tests)` | tests DataFrame with `date` | `{"train", "validation", "test"}`: Oct 26–Nov 8, Nov 9–15, Nov 16–22. Raises if a date is outside the window |
+| `split(tests)` | tests DataFrame | the three time splits plus `asn_holdout`, the hold-out removed first |
+| `metrics(y_true_mbps, y_pred_mbps)` | arrays in Mbps (> 0) | `Metrics`: `n`, `mdre`, `p90_re`, `within_15` (fractions), `mae_log` |
+| `report_by_t(per_t)` | `{T: (y_true_mbps, y_pred_mbps, ExclusionCounts)}` | one dict per T: the metrics plus `n_test_over`, `n_too_few` and their shares |
 
 ## Artifacts
 

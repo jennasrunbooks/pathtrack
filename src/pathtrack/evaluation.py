@@ -1,0 +1,240 @@
+"""The only split and metric code in PathTrack (spec §5.1, §5.3).
+
+Splits are never random: tests from the same network and server are correlated.
+
+1. :func:`asn_holdout` sets aside 10% of client ASNs, chosen by a stable hash,
+   **before** the time split. Tests with no ASN form one more "network".
+2. :func:`time_split` splits the rest by test date: train Oct 26–Nov 8,
+   validation Nov 9–15, test Nov 16–22.
+
+:func:`split` does both. Metrics are in Mbps (after ``exp`` of a log-scale
+prediction), and :func:`report_by_t` adds the share of tests excluded at each T.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from datetime import date
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import numpy.typing as npt
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+HOLDOUT_PERCENT = 10
+NULL_ASN_KEY = "none"  # hash key for tests with no ASN: one bucket together
+
+SPLIT_DATES: dict[str, tuple[date, date]] = {
+    "train": (date(2026, 10, 26), date(2026, 11, 8)),
+    "validation": (date(2026, 11, 9), date(2026, 11, 15)),
+    "test": (date(2026, 11, 16), date(2026, 11, 22)),
+}
+"""Inclusive date ranges of the time split (spec §5.3)."""
+
+SPLIT_NAMES: tuple[str, ...] = ("train", "validation", "test", "asn_holdout")
+
+WITHIN = 0.15  # "share within ±15%"
+
+
+def _asn_key(asn: object) -> str:
+    """Decimal string of an ASN, or ``"none"`` if it's missing (None, NaN, NA)."""
+    if isinstance(asn, int | np.integer):
+        return str(int(asn))
+    if isinstance(asn, float | np.floating):
+        return NULL_ASN_KEY if math.isnan(asn) else str(int(asn))
+    if asn is None or type(asn).__name__ == "NAType":  # pandas.NA
+        return NULL_ASN_KEY
+    raise TypeError(f"ASN must be an integer or missing, got {asn!r}")
+
+
+def asn_bucket(asn: object) -> int:
+    """Hash bucket 0-99 of an ASN: SHA-256 of its decimal string, mod 100.
+
+    A missing ASN hashes the string ``"none"``, so all such tests land in one
+    bucket together (held out together or kept together). Stable across runs
+    and machines, unlike Python's ``hash``.
+    """
+    digest = hashlib.sha256(_asn_key(asn).encode()).digest()
+    return int.from_bytes(digest, "big") % 100
+
+
+def is_holdout_asn(asn: object) -> bool:
+    """True if the ASN is in the hold-out: bucket < 10, about 10% of ASNs."""
+    return asn_bucket(asn) < HOLDOUT_PERCENT
+
+
+def asn_holdout(tests: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split ``tests`` into ``(kept, held_out)`` by :func:`is_holdout_asn`.
+
+    ``tests`` needs an ``asn`` column (nullable int). Every test of a held-out
+    ASN is held out, whatever its date.
+    """
+    mask = np.fromiter((is_holdout_asn(a) for a in tests["asn"]), bool, len(tests))
+    return (
+        tests.loc[~mask].reset_index(drop=True),
+        tests.loc[mask].reset_index(drop=True),
+    )
+
+
+@dataclass(frozen=True)
+class HoldoutSummary:
+    """Size of the ASN hold-out and how much its largest ASN dominates it."""
+
+    n_tests: int
+    n_asns: int  # distinct non-null ASNs
+    n_null_asn_tests: int  # tests with no ASN that are in the hold-out
+    largest_asn: int | None
+    largest_asn_tests: int
+    largest_asn_share: float  # of hold-out tests
+
+
+def holdout_summary(held_out: pd.DataFrame) -> HoldoutSummary:
+    """Counts for the README and PR: tests, ASNs, null-ASN tests, largest ASN."""
+    asn = held_out["asn"]
+    counts = asn.dropna().value_counts()
+    largest = int(counts.index[0]) if len(counts) else None
+    top = int(counts.iloc[0]) if len(counts) else 0
+    n = len(held_out)
+    return HoldoutSummary(
+        n_tests=n,
+        n_asns=int(counts.size),
+        n_null_asn_tests=int(np.count_nonzero(asn.isna().to_numpy())),
+        largest_asn=largest,
+        largest_asn_tests=top,
+        largest_asn_share=top / n if n else 0.0,
+    )
+
+
+def time_split(tests: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """Split by test date into ``train``, ``validation`` and ``test``.
+
+    ``tests["date"]`` holds ``datetime.date`` values. Raises ``ValueError`` if a
+    test falls outside Oct 26–Nov 22, 2026, so no row is silently dropped.
+    """
+    d = tests["date"]
+    out: dict[str, pd.DataFrame] = {}
+    assigned = np.zeros(len(tests), dtype=bool)
+    for name, (lo, hi) in SPLIT_DATES.items():
+        mask = ((d >= lo) & (d <= hi)).to_numpy()
+        out[name] = tests.loc[mask].reset_index(drop=True)
+        assigned |= mask
+    if not assigned.all():
+        raise ValueError(f"{int((~assigned).sum())} tests outside the split window")
+    return out
+
+
+def split(tests: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """The four evaluation sets: ``train``, ``validation``, ``test``, ``asn_holdout``.
+
+    The ASN hold-out is removed first, then the rest is split by date.
+    """
+    kept, held_out = asn_holdout(tests)
+    return {**time_split(kept), "asn_holdout": held_out}
+
+
+FloatArray = npt.NDArray[np.float64]
+
+
+def relative_errors(
+    y_true_mbps: npt.ArrayLike, y_pred_mbps: npt.ArrayLike
+) -> FloatArray:
+    """``|ŷ − y| / y`` per test, both in Mbps (y > 0)."""
+    y = np.asarray(y_true_mbps, dtype=np.float64)
+    p = np.asarray(y_pred_mbps, dtype=np.float64)
+    if y.shape != p.shape:
+        raise ValueError(f"shape mismatch: {y.shape} vs {p.shape}")
+    if (y <= 0).any():
+        raise ValueError("targets must be > 0 Mbps")
+    return np.abs(p - y) / y
+
+
+@dataclass(frozen=True)
+class Metrics:
+    """Spec §5.1 metrics for one set at one T. Errors are fractions (0.25 = 25%)."""
+
+    n: int
+    mdre: float  # median relative error, in Mbps
+    p90_re: float  # 90th percentile relative error
+    within_15: float  # share of tests with relative error ≤ 15%
+    mae_log: float  # mean |log ŷ − log y|
+
+
+def metrics(y_true_mbps: npt.ArrayLike, y_pred_mbps: npt.ArrayLike) -> Metrics:
+    """Median and p90 relative error, share within ±15%, and log-scale MAE.
+
+    Both inputs in Mbps; predictions must be > 0 (``exp`` of a log prediction
+    always is).
+    """
+    y = np.asarray(y_true_mbps, dtype=np.float64)
+    p = np.asarray(y_pred_mbps, dtype=np.float64)
+    rel = relative_errors(y, p)
+    if rel.size == 0:
+        raise ValueError("no predictions to score")
+    if (p <= 0).any():
+        raise ValueError("predictions must be > 0 Mbps")
+    return Metrics(
+        n=int(rel.size),
+        mdre=float(np.median(rel)),
+        p90_re=float(np.quantile(rel, 0.9)),
+        within_15=float(np.mean(rel <= WITHIN)),
+        mae_log=float(np.mean(np.abs(np.log(p) - np.log(y)))),
+    )
+
+
+@dataclass(frozen=True)
+class ExclusionCounts:
+    """Tests of one set at one T: total, and how many were excluded and why."""
+
+    n_total: int
+    n_test_over: int  # final time ≤ T: nothing left to predict
+    n_too_few: int  # fewer than 2 snapshots at or before T
+
+    @property
+    def n_kept(self) -> int:
+        return self.n_total - self.n_test_over - self.n_too_few
+
+    @property
+    def share_test_over(self) -> float:
+        return self.n_test_over / self.n_total if self.n_total else 0.0
+
+    @property
+    def share_too_few(self) -> float:
+        return self.n_too_few / self.n_total if self.n_total else 0.0
+
+    @property
+    def share_excluded(self) -> float:
+        return self.share_test_over + self.share_too_few
+
+
+def report_by_t(
+    per_t: Mapping[float, tuple[npt.ArrayLike, npt.ArrayLike, ExclusionCounts]],
+) -> list[dict[str, Any]]:
+    """One row per T: the metrics plus the exclusions.
+
+    ``per_t`` maps T (s) to ``(y_true_mbps, y_pred_mbps, counts)`` for the kept
+    tests. Returns plain dicts sorted by T, ready for a DataFrame or JSON.
+    """
+    rows: list[dict[str, Any]] = []
+    for T in sorted(per_t):
+        y, p, counts = per_t[T]
+        m = metrics(y, p)
+        if m.n != counts.n_kept:
+            raise ValueError(f"T={T}: {m.n} predictions but {counts.n_kept} kept")
+        rows.append(
+            {
+                "T": float(T),
+                **asdict(m),
+                "n_total": counts.n_total,
+                "n_test_over": counts.n_test_over,
+                "n_too_few": counts.n_too_few,
+                "share_test_over": counts.share_test_over,
+                "share_too_few": counts.share_too_few,
+                "share_excluded": counts.share_excluded,
+            }
+        )
+    return rows

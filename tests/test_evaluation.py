@@ -1,0 +1,182 @@
+"""evaluation.py: no leakage between splits, stable ASN hold-out, metrics."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from pathtrack import data
+from pathtrack import evaluation as ev
+
+ROOT = Path(__file__).resolve().parents[1]
+MINI = Path(__file__).parent / "fixtures" / "mini"
+
+
+def _synthetic_tests(n: int = 4000) -> pd.DataFrame:
+    """Tests spread over the 28-day window and 500 ASNs, plus some null ASNs."""
+    rng = np.random.default_rng(42)
+    start = date(2026, 10, 26)
+    asn = pd.array(rng.integers(1, 500, n), dtype="Int64")
+    asn[:20] = pd.NA
+    return pd.DataFrame(
+        {
+            "id": [f"t{i}" for i in range(n)],
+            "date": [start + timedelta(days=int(d)) for d in rng.integers(0, 28, n)],
+            "asn": asn,
+            "mean_throughput_mbps": rng.uniform(1, 500, n),
+        }
+    )
+
+
+def _assert_no_leakage(sets: dict[str, pd.DataFrame], n_total: int) -> None:
+    assert set(sets) == set(ev.SPLIT_NAMES)
+    # Every test in exactly one set.
+    ids = [set(df["id"]) for df in sets.values()]
+    assert sum(len(s) for s in ids) == n_total
+    for i, a in enumerate(ids):
+        for b in ids[i + 1 :]:
+            assert not a & b
+    # No held-out network in train, validation or test (null ASN is one network).
+    held = sets["asn_holdout"]["asn"]
+    held_keys = set(held.dropna())
+    held_null = bool(held.isna().any())
+    for name in ("train", "validation", "test"):
+        asn = sets[name]["asn"]
+        assert not set(asn.dropna()) & held_keys, name
+        assert not (held_null and asn.isna().to_numpy().any()), name
+        assert all(not ev.is_holdout_asn(a) for a in asn), name
+        lo, hi = ev.SPLIT_DATES[name]
+        assert sets[name]["date"].between(lo, hi).all(), name
+
+
+def test_no_leakage_between_splits_synthetic() -> None:
+    tests = _synthetic_tests()
+    sets = ev.split(tests)
+    _assert_no_leakage(sets, len(tests))
+    # Null ASNs are one network: all held out, or none.
+    null_held = np.count_nonzero(sets["asn_holdout"]["asn"].isna().to_numpy())
+    assert null_held in (0, 20)
+
+
+def test_no_leakage_between_splits_committed_data() -> None:
+    """The real split of the committed Parquet (no network, no data/raw)."""
+    tests = data.load_tests()
+    sets = ev.split(tests)
+    _assert_no_leakage(sets, len(tests))
+    s = ev.holdout_summary(sets["asn_holdout"])
+    assert 0.05 < s.n_tests / len(tests) < 0.15
+    assert s.n_asns > 0
+
+
+def test_holdout_hash_is_stable() -> None:
+    """Pinned buckets: a change to the hash would silently move the hold-out."""
+    assert ev.asn_bucket(7922) == ev.asn_bucket(np.int64(7922))
+    assert ev.asn_bucket(7922.0) == ev.asn_bucket(7922)
+    assert ev.asn_bucket(None) == ev.asn_bucket(pd.NA) == ev.asn_bucket(float("nan"))
+    pinned = {a: ev.asn_bucket(a) for a in (7922, 3320, 9829, 13335, None)}
+    assert pinned == {7922: 1, 3320: 20, 9829: 63, 13335: 91, None: 58}
+    # The documented rule, computed independently: SHA-256 of the decimal string.
+    for asn, key in [(7922, "7922"), (13335, "13335"), (None, "none")]:
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        assert int(digest, 16) % 100 == pinned[asn]
+
+
+def test_holdout_is_about_ten_percent_of_asns() -> None:
+    share = np.mean([ev.is_holdout_asn(a) for a in range(1, 20001)])
+    assert 0.09 < share < 0.11
+
+
+def test_asn_must_be_integer_or_missing() -> None:
+    with pytest.raises(TypeError):
+        ev.asn_bucket("AS7922")
+
+
+def test_time_split_rejects_dates_outside_window() -> None:
+    tests = _synthetic_tests(10)
+    tests.loc[0, "date"] = date(2026, 11, 23)
+    with pytest.raises(ValueError, match="outside the split window"):
+        ev.time_split(tests)
+
+
+def test_split_boundaries() -> None:
+    tests = pd.DataFrame(
+        {
+            "id": ["a", "b", "c", "d"],
+            "date": [
+                date(2026, 11, 8),
+                date(2026, 11, 9),
+                date(2026, 11, 15),
+                date(2026, 11, 16),
+            ],
+        }
+    )
+    sets = ev.time_split(tests)
+    assert list(sets["train"]["id"]) == ["a"]
+    assert list(sets["validation"]["id"]) == ["b", "c"]
+    assert list(sets["test"]["id"]) == ["d"]
+
+
+def test_holdout_summary_largest_asn() -> None:
+    held = pd.DataFrame({"asn": pd.array([5, 5, 5, 7, pd.NA], dtype="Int64")})
+    s = ev.holdout_summary(held)
+    assert (s.n_tests, s.n_asns, s.n_null_asn_tests) == (5, 2, 1)
+    assert (s.largest_asn, s.largest_asn_tests) == (5, 3)
+    assert s.largest_asn_share == pytest.approx(0.6)
+
+
+def test_metrics_known_values() -> None:
+    y = [100.0, 100.0, 100.0, 100.0]
+    p = [110.0, 80.0, 100.0, 200.0]  # rel errors 0.1, 0.2, 0, 1.0
+    m = ev.metrics(y, p)
+    assert m.n == 4
+    assert m.mdre == pytest.approx(0.15)
+    assert m.within_15 == pytest.approx(0.5)
+    assert m.p90_re == pytest.approx(np.quantile([0.1, 0.2, 0.0, 1.0], 0.9))
+    expected_mae = np.mean(np.abs(np.log(p) - np.log(y)))
+    assert m.mae_log == pytest.approx(expected_mae)
+
+
+def test_metrics_reject_bad_inputs() -> None:
+    with pytest.raises(ValueError):
+        ev.metrics([0.0], [1.0])
+    with pytest.raises(ValueError):
+        ev.metrics([1.0], [0.0])
+    with pytest.raises(ValueError):
+        ev.metrics([1.0, 2.0], [1.0])
+
+
+def test_report_by_t_includes_exclusions() -> None:
+    counts = ev.ExclusionCounts(n_total=10, n_test_over=1, n_too_few=2)
+    rows = ev.report_by_t(
+        {
+            2.0: ([10.0] * 7, [10.0] * 7, counts),
+            1.0: ([10.0] * 7, [12.0] * 7, counts),
+        }
+    )
+    assert [r["T"] for r in rows] == [1.0, 2.0]
+    assert rows[0]["mdre"] == pytest.approx(0.2)
+    assert rows[0]["share_test_over"] == pytest.approx(0.1)
+    assert rows[0]["share_too_few"] == pytest.approx(0.2)
+    assert rows[0]["share_excluded"] == pytest.approx(0.3)
+    with pytest.raises(ValueError, match="kept"):
+        ev.report_by_t({1.0: ([1.0], [1.0], counts)})
+
+
+def test_feature_table_feeds_report(tmp_path) -> None:
+    tests = data.load_tests(MINI)
+    by_id = data.snapshots_by_test(data.load_snapshots(MINI))
+    table = data.features_table(tests, by_id, 1.0)
+    rows = ev.report_by_t({1.0: (table.y_mbps, table.y_mbps, table.exclusions)})
+    assert rows[0]["n"] == len(table.ids) and rows[0]["mdre"] == 0.0
+
+
+def test_no_random_splits_in_source() -> None:
+    pattern = re.compile(r"train_test_split|KFold|ShuffleSplit|\.sample\(")
+    for path in (ROOT / "src" / "pathtrack").glob("*.py"):
+        assert not pattern.search(path.read_text()), path.name
