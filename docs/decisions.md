@@ -50,3 +50,9 @@ Dated record of PathTrack decisions. Newest at the bottom.
 
 - **Decision:** the Lambda function uses the `arm64` architecture (Graviton).
 - **Why:** the image is built on the maintainer's Apple Silicon Mac, which builds arm64 natively, so there's no cross-build; arm64 Lambda is also cheaper per GB-second. ONNX Runtime ships Linux arm64 wheels.
+
+## 2026-12-15: ASN hold-out reported with and without its largest ASN
+
+- **Finding:** on the full extract, the hash picks 601 ASNs (10,802 tests) for the hold-out, and AS7922 alone has 3,467 of those tests (32%).
+- **Decision:** keep the hash rule unchanged, and report hold-out results both with and without the largest ASN.
+- **Not taken:** a rule that caps any one ASN's share of the hold-out. It would change the split and add a rule to explain, and reporting both numbers already shows how much one ISP moves the result.
