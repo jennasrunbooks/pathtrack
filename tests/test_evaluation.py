@@ -35,6 +35,9 @@ def _synthetic_tests(n: int = 4000) -> pd.DataFrame:
 
 
 def _assert_no_leakage(sets: dict[str, pd.DataFrame], n_total: int) -> None:
+    ex_largest = sets["asn_holdout_ex_largest"]
+    assert set(ex_largest["id"]) <= set(sets["asn_holdout"]["id"])
+    sets = {k: v for k, v in sets.items() if k in ev.SPLIT_NAMES}
     assert set(sets) == set(ev.SPLIT_NAMES)
     # Every test in exactly one set.
     ids = [set(df["id"]) for df in sets.values()]
@@ -128,6 +131,29 @@ def test_holdout_summary_largest_asn() -> None:
     assert (s.n_tests, s.n_asns, s.n_null_asn_tests) == (5, 2, 1)
     assert (s.largest_asn, s.largest_asn_tests) == (5, 3)
     assert s.largest_asn_share == pytest.approx(0.6)
+
+
+def test_without_largest_asn() -> None:
+    held = pd.DataFrame(
+        {
+            "id": list("abcdef"),
+            "asn": pd.array([5, 5, 5, 7, pd.NA, 9], dtype="Int64"),
+        }
+    )
+    out = ev.without_largest_asn(held)
+    assert list(out["id"]) == ["d", "e", "f"]  # null ASN kept
+    empty = pd.DataFrame({"id": ["x"], "asn": pd.array([pd.NA], dtype="Int64")})
+    assert list(ev.without_largest_asn(empty)["id"]) == ["x"]
+
+
+def test_committed_holdout_without_largest_asn() -> None:
+    sets = ev.split(data.load_tests())
+    held, ex = sets["asn_holdout"], sets["asn_holdout_ex_largest"]
+    largest = ev.holdout_summary(held).largest_asn
+    assert largest is not None
+    assert largest not in set(ex["asn"].dropna())
+    removed = len(held) - len(ex)
+    assert removed == ev.holdout_summary(held).largest_asn_tests
 
 
 def test_metrics_known_values() -> None:

@@ -37,6 +37,7 @@ SPLIT_DATES: dict[str, tuple[date, date]] = {
 """Inclusive date ranges of the time split (spec §5.3)."""
 
 SPLIT_NAMES: tuple[str, ...] = ("train", "validation", "test", "asn_holdout")
+"""The four disjoint sets. ``split`` also returns ``asn_holdout_ex_largest``."""
 
 WITHIN = 0.15  # "share within ±15%"
 
@@ -110,6 +111,20 @@ def holdout_summary(held_out: pd.DataFrame) -> HoldoutSummary:
     )
 
 
+def without_largest_asn(held_out: pd.DataFrame) -> pd.DataFrame:
+    """The hold-out minus every test of its largest ASN (decision of Dec 15).
+
+    Hold-out results are reported with and without the largest ASN (spec §5.3),
+    because one ISP (AS7922, 32% of the hold-out) can dominate them. Tests with
+    no ASN are kept. Returns ``held_out`` unchanged if it has no ASN at all.
+    """
+    largest = holdout_summary(held_out).largest_asn
+    if largest is None:
+        return held_out.reset_index(drop=True)
+    keep = (held_out["asn"] != largest).fillna(True).to_numpy(dtype=bool)
+    return held_out.loc[keep].reset_index(drop=True)
+
+
 def time_split(tests: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """Split by test date into ``train``, ``validation`` and ``test``.
 
@@ -129,12 +144,18 @@ def time_split(tests: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
 
 def split(tests: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """The four evaluation sets: ``train``, ``validation``, ``test``, ``asn_holdout``.
+    """The evaluation sets: ``train``, ``validation``, ``test``, ``asn_holdout``,
+    and ``asn_holdout_ex_largest`` (the hold-out without its largest ASN).
 
-    The ASN hold-out is removed first, then the rest is split by date.
+    The ASN hold-out is removed first, then the rest is split by date. The last
+    set is a subset of ``asn_holdout``, not a fifth partition.
     """
     kept, held_out = asn_holdout(tests)
-    return {**time_split(kept), "asn_holdout": held_out}
+    return {
+        **time_split(kept),
+        "asn_holdout": held_out,
+        "asn_holdout_ex_largest": without_largest_asn(held_out),
+    }
 
 
 FloatArray = npt.NDArray[np.float64]

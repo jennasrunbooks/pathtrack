@@ -63,7 +63,8 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `asn_holdout(tests)` | tests DataFrame with `asn` | `(kept, held_out)` |
 | `holdout_summary(held_out)` | hold-out DataFrame | `HoldoutSummary`: tests, ASNs, null-ASN tests, largest ASN and its share |
 | `time_split(tests)` | tests DataFrame with `date` | `{"train", "validation", "test"}`: Oct 26–Nov 8, Nov 9–15, Nov 16–22. Raises if a date is outside the window |
-| `split(tests)` | tests DataFrame | the three time splits plus `asn_holdout`, the hold-out removed first |
+| `split(tests)` | tests DataFrame | the three time splits plus `asn_holdout` (removed first) and `asn_holdout_ex_largest` (a subset of the hold-out) |
+| `without_largest_asn(held_out)` | hold-out DataFrame | the hold-out without its largest ASN's tests (spec §5.3, decision of Dec 15); null-ASN tests kept |
 | `metrics(y_true_mbps, y_pred_mbps)` | arrays in Mbps (> 0) | `Metrics`: `n`, `mdre`, `p90_re`, `within_15` (fractions), `mae_log` |
 | `report_by_t(per_t)` | `{T: (y_true_mbps, y_pred_mbps, ExclusionCounts)}` | one dict per T: the metrics plus `n_test_over`, `n_too_few` and their shares |
 
