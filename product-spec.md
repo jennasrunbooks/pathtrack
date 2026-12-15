@@ -169,6 +169,8 @@ Figures are from the full extract (Oct 26–Nov 22, 112,000 tests, checked Dec 1
 
 **Cutting at T.** For each test and each T in {1, 2, 3} s, keep the snapshots with `ElapsedTime ≤ T`. Nothing after T is ever used. A test can appear at all three T values, always in the same split.
 
+**"(log)" in the tables below** means `log1p` (log of 1 + the value), so a zero, such as no bytes acknowledged yet or no BBR estimate yet, stays finite. The target (Section 5.1) uses plain `log`, since it's always > 0.
+
 **Per-snapshot sequence (for the GRU):**
 
 | Feature | Definition |
@@ -191,7 +193,7 @@ Numeric features are standardized with statistics from the **training split only
 **Aggregated features at T (for the baselines, linear model, XGBoost and MLP):**
 - the last value of every sequence feature
 - max and slope (least squares over the window) of `tput_inst` and `bbr_bw`
-- `n_snapshots`, mean `dt`
+- `n_snapshots`; `dt_mean`, the mean gap between consecutive snapshots, (last `t` − first `t`) / (`n_snapshots` − 1)
 - `T`
 - `country` (top 30 by training count, the rest `other`)
 
@@ -248,12 +250,12 @@ A parity test checks that the ONNX output matches the original model to 1e-4 on 
 ### 5.3 Splits
 
 - **Time split:** train Oct 26–Nov 8, validation Nov 9–15, test Nov 16–22.
-- **ASN hold-out:** before splitting by time, 10% of ASNs (chosen by a hash of the ASN) are set aside **entirely**. They're reported separately, as "networks the model has never seen". One large ISP can dominate a set, so the README reports how many tests and ASNs the hold-out holds, and its largest ASN's share.
+- **ASN hold-out:** before splitting by time, 10% of ASNs (chosen by a hash of the ASN) are set aside **entirely**. They're reported separately, as "networks the model has never seen". One large ISP can dominate a set, so the README reports how many tests and ASNs the hold-out holds, and its largest ASN's share. On the full extract that's AS7922 with 32% of the hold-out's tests, so hold-out results are reported **with and without the largest ASN** (decided Dec 15; the split itself is unchanged).
 - **Never random.** Tests from the same network and server are correlated, so a random split leaks. Implemented once, in `src/pathtrack/evaluation.py`.
 
 ### 5.4 Results table (README "Results")
 
-MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out, with:
+MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out (with and without its largest ASN), with:
 - the bytes a T-second test sends as a share of the full test (from the data)
 
 **Compared with TurboTest** (a separate paragraph in README "Results", not a row in the table above). TurboTest decides per test when to stop, and reports its error wherever it stopped, so its headline can't sit next to a fixed-T column. The fair comparison is **bytes saved against error**:
