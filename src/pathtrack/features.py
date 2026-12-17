@@ -27,7 +27,7 @@ or BBR without a bandwidth estimate yet) stays finite.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -278,29 +278,40 @@ def _mean_std(x: FloatArray, onehot: Sequence[bool]) -> tuple[list[float], list[
 
 
 def fit_feature_spec(
-    rows: Iterable[Features], train_countries: Iterable[str | None]
+    rows: Iterable[Features],
+    train_countries: Iterable[str | None],
+    row_ids: Iterable[Hashable],
 ) -> dict[str, Any]:
     """Standardization statistics and country list, from the training split only.
 
     ``rows``: the training rows that were kept, at every T (each a
     :class:`Features`). ``train_countries``: one country code per training test
-    (``None`` if missing), for the top-:data:`N_COUNTRIES` list.
+    (``None`` if missing), for the top-:data:`N_COUNTRIES` list. ``row_ids``:
+    the test id of each row, aligned with ``rows``.
 
-    Aggregate statistics pool all T. Sequence statistics use the rows at the
-    largest T only, so each snapshot counts once. One-hot columns get mean 0 and
+    Aggregate statistics pool all rows (all T). Sequence statistics pool each
+    test's snapshots once, from its longest kept cut: a cut at a smaller T is a
+    prefix of the one at a larger T, and a fast test that is already over by
+    3 s still counts through its 1 or 2 s cut. One-hot columns get mean 0 and
     std 1. Returns a JSON-serializable dict (plan line 9 writes it to
     ``models/feature_spec.json``).
     """
     rows = list(rows)
+    row_ids = list(row_ids)
     if not rows:
         raise ValueError("fit_feature_spec needs at least one training row")
+    if len(row_ids) != len(rows):
+        raise ValueError(f"{len(row_ids)} row_ids for {len(rows)} rows")
     counts = Counter(c for c in train_countries if c)
     # Ties broken by code, so the list doesn't depend on row order.
     ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
     countries = [c for c, _ in ranked[:N_COUNTRIES]]
 
-    t_max = max(r.T for r in rows)
-    seq = np.concatenate([r.sequence for r in rows if r.T == t_max], axis=0)
+    longest: dict[Hashable, Features] = {}
+    for tid, r in zip(row_ids, rows, strict=True):
+        if tid not in longest or r.T > longest[tid].T:
+            longest[tid] = r
+    seq = np.concatenate([r.sequence for r in longest.values()], axis=0)
     agg = np.stack([r.aggregate for r in rows])
     seq_mean, seq_std = _mean_std(
         seq, [n in _ONEHOT_SEQUENCE for n in SEQUENCE_FEATURE_NAMES]
@@ -321,6 +332,7 @@ def fit_feature_spec(
         "aggregate_std": agg_std + [1.0] * len(country_cols),
         "countries": countries,
         "n_train_rows": len(rows),
+        "n_train_tests": len(longest),
     }
 
 
