@@ -63,3 +63,16 @@ Dated record of PathTrack decisions. Newest at the bottom.
 - **Limited fractions:** `rwnd_limited_frac` and `sndbuf_limited_frac` are clipped to 1 (187 snapshots have more limited time than elapsed time).
 - **Baseline B fallback:** where BBR has no estimate yet (`bbr_bw` = 0), baseline B uses baseline A (3 rows in all), so A and B are scored on the same tests.
 - **Baselines on every set:** baselines A and B are reported on the test split and the ASN hold-out in the EDA, since nothing is fitted or chosen from them. Trained models are still scored there only once, in the final table.
+
+## 2026-12-17: Classic models tuned; gate passed (plan line 7)
+
+All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the test split or the ASN hold-out.
+
+- **Gate passed:** XGBoost 20.8% / 12.5% / 9.7% against baseline A's 36.7% / 19.7% / 13.6%, so 16.0 points lower at T = 1 s. PathTrack stays on Capstone 1.
+- **Inputs:** the 26 aggregate features plus the top-30 country one-hot, through `features.encode` with training-split statistics (the encoding serving will use). One model over stacked T = 1, 2, 3 rows, with `T` as a feature.
+- **Selection rule for hyperparameters:** lowest validation MdRE at T = 1 s, T = 2 s as tie-break, the same rule that picks the served model.
+- **Ridge:** `alpha` = 1,000 from 0.01–100,000; anything from 0.01 to 1,000 is within 0.2 points (29.5–29.7% at T = 1 s). Result 29.5% / 20.8% / 17.8%.
+- **XGBoost loss:** `reg:absoluteerror` on `log(Mbps)`, which fits the conditional median, as the metric does. At the starting settings it beat `reg:squarederror` at every T (20.8% vs 22.6% at T = 1 s). `reg:pseudohubererror` was tried in a scratch run and diverged; not pursued.
+- **XGBoost hyperparameters:** `learning_rate` 0.1, `max_depth` 8, `min_child_weight` 1, `n_estimators` 322 (early stopping on validation log-scale MAE, patience 50, cap 5,000), `tree_method` `hist`, `random_state` 42.
+- **Staged search, not the full grid:** the notebook tunes `max_depth` {4, 6, 8, 10} × `min_child_weight` {1, 10, 100} at learning rate 0.1, then learning rate {0.03, 0.1, 0.3}: 15 fits, about 3 minutes. A full 36-fit grid run outside the notebook (11 minutes) found 0.03 / 8 / 10 at 20.6% at T = 1 s, 0.13 points better than the staged pick. That is within noise, so the notebook keeps the staged search a reviewer can re-run quickly.
+- **Known weak spot:** under 10 Mbps at T = 1 s, XGBoost (55.6%) is worse than baseline A (46.0%); it's level by T = 2 s. Plan line 8 should report the same bucket for the MLP and GRU.
