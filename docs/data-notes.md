@@ -24,16 +24,16 @@ So BBR nearly always has an estimate by T = 1 s: baseline B had to fall back to 
 
 | Quirk | Snapshots | Tests | Latest `t_s` |
 |---|---|---|---|
-| `min_rtt_ms` = 4,294,967 (2³² − 1 µs) | 31 | 31 | 0.626 s |
+| raw `MinRTT` = 2³² − 1 µs (now 0 ms) | 31 | 31 | 0.626 s |
 | `rtt_ms` = 0 | 31 | 31 | 0.626 s |
 | `busy_s` > `t_s` | 983,203 | 111,687 | 3.000 s |
 | `rwnd_limited_s` > `t_s` | 187 | 121 | 2.769 s |
 
-- **MinRTT sentinel.** `TCPInfo.MinRTT` (and `BBRInfo.MinRTT`) is 4,294,967,295 µs, the kernel's "no RTT sample yet", in 31 snapshots. `RTT` is 0 in the same 31 snapshots. `data.py` converts the sentinel to 4,294,967 ms as if it were a measurement.
+- **MinRTT sentinel.** `TCPInfo.MinRTT` (and `BBRInfo.MinRTT`) is 4,294,967,295 µs, the kernel's "no RTT sample yet", in 31 snapshots. `RTT` is 0 in the same 31 snapshots. `data.py` sets `min_rtt_ms` and `bbr_min_rtt_ms` to 0 there, on both the Parquet and the ndt7 JSON paths: 0 means "missing", as it does for BBR's bandwidth (spec §3.4, [decided Dec 15](decisions.md#2026-12-15-minrtt-sentinel-limited-fractions-baselines-on-every-set)). With `min_rtt` = 0, `rtt_ratio` is 1. Before this fix the sentinel came through as 4,294,967 ms, as if it were a measurement.
 - **`BusyTime` runs ahead of `ElapsedTime`** in 98.4% of snapshots. It seems to count from connection setup, before ndt7's clock starts. It isn't a feature, so nothing changes; don't build a busy fraction from it.
-- **`RWndLimited` > `ElapsedTime`** in 187 snapshots, so `rwnd_limited_frac` is slightly above 1 in a few tests.
+- **`RWndLimited` > `ElapsedTime`** in 187 snapshots, so the raw `rwnd_limited_frac` is slightly above 1 in a few tests. `features.py` clips `rwnd_limited_frac` and `sndbuf_limited_frac` to [0, 1].
 
-**Which of these reach a model input,** counted over the kept tests of all four sets:
+**Which of these reached a model input before the fix,** counted over the kept tests of all four sets:
 
 | T (s) | Kept tests | Sentinel in the GRU sequence | Sentinel as the last value (aggregate features) | Last `rwnd_limited_frac` > 1 |
 |---|---|---|---|---|
@@ -41,7 +41,7 @@ So BBR nearly always has an estimate by T = 1 s: baseline B had to fall back to 
 | 2 | 110,723 | 22 | 0 | 19 |
 | 3 | 109,346 | 26 | 0 | 9 |
 
-The aggregate features (baselines, ridge, XGBoost, MLP) never see the sentinel. The GRU's sequences do, and 26 values of 4.3 million ms would dominate the training mean and standard deviation of the sequence's `min_rtt` and `bbr_min_rtt`. **Before plan line 8**, `data.py` should treat 2³² − 1 µs as missing; how to fill it (carry forward, or 0 plus a flag) is a feature-spec decision. Clipping `rwnd_limited_frac` to 1 would also be reasonable.
+The aggregate features (baselines, ridge, XGBoost, MLP) never saw the sentinel. The GRU's sequences did, and 26 values of 4.3 million ms would have dominated the training mean and standard deviation of the sequence's `min_rtt`. Both are now fixed, before plan line 8: `data.py` sets the sentinel to 0 (no flag column; spec §3.4 and the Dec 15 decision), and `features.py` clips both limited fractions to 1. A test checks that the committed data has no sentinel left and no fraction above 1 at any snapshot. The baselines don't use either field, so their numbers don't change.
 
 ## Baseline A at T = 1 s vs the go/no-go's 48%
 

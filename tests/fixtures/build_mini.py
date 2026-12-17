@@ -27,6 +27,7 @@ IDS = {
     "ndt-255xv_1791355924_00000000001F1652": "1 snapshot by 1 s",
     "ndt-2cvl2_1791553509_0000000000118FFF": "reaches CA state Loss (4)",
     "ndt-2542p_1791540735_000000000011029F": "zero bytes_acked and zero BBR BW",
+    "ndt-ls4g6_1791351112_00000000003C7239": "MinRTT sentinel (2^32 - 1 us) by 1 s",
 }
 EXTRA_DATES = ["2026-11-10", "2026-11-20"]  # one validation and one test-week test
 

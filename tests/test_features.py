@@ -184,6 +184,46 @@ def test_zero_denominators_stay_finite() -> None:
     assert np.isfinite(seq).all()
 
 
+def test_limited_fractions_are_clipped_to_one() -> None:
+    # 0.55 s of rwnd-limited time by 0.5 s: the kernel ran ahead of ElapsedTime.
+    snaps = _snaps(
+        [0.5, 1.0],
+        [1_000, 2_000],
+        rwnd_limited_s=[0.55, 0.6],
+        sndbuf_limited_s=[0.7, 1.2],
+    )
+    seq = F.sequence_features(snaps)
+    col = {n: seq[:, i] for i, n in enumerate(F.SEQUENCE_FEATURE_NAMES)}
+    np.testing.assert_allclose(col["rwnd_limited_frac"], [1.0, 0.6])
+    np.testing.assert_allclose(col["sndbuf_limited_frac"], [1.0, 1.0])
+
+
+def test_rtt_ratio_is_one_at_the_minrtt_sentinel(mini_snaps) -> None:
+    """The fixture's sentinel snapshot has min_rtt 0 (and RTT 0): ratio 1."""
+    out = F.features_at(mini_snaps["ndt-ls4g6_1791351112_00000000003C7239"], 1.0)
+    assert isinstance(out, F.Features)
+    col = {n: out.sequence[:, i] for i, n in enumerate(F.SEQUENCE_FEATURE_NAMES)}
+    assert col["min_rtt"][0] == 0.0
+    assert col["rtt_ratio"][0] == 1.0
+    assert col["min_rtt"][1] == pytest.approx(85.913)
+
+
+def test_committed_data_has_no_sentinel_and_no_fraction_above_one() -> None:
+    """On all 112k committed tests (every snapshot up to 3 s, so every T)."""
+    snaps = data.load_snapshots()
+    for f in ("min_rtt_ms", "bbr_min_rtt_ms"):
+        v = snaps[f].to_numpy()
+        assert v.max() < 10_000, f  # the sentinel was 4,294,967 ms
+        assert np.count_nonzero(v == 0) == 31, f  # spec §3.4
+    idx = [
+        F.SEQUENCE_FEATURE_NAMES.index(c)
+        for c in ("rwnd_limited_frac", "sndbuf_limited_frac")
+    ]
+    for s in data.snapshots_by_test(snaps).values():
+        frac = F.sequence_features(s)[:, idx]
+        assert frac.min() >= 0.0 and frac.max() <= 1.0
+
+
 # --- Feature spec and encoding -----------------------------------------------------
 
 

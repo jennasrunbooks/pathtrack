@@ -35,7 +35,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `load_snapshots(data_dir=None, check=True)` | `data/pathtrack_snapshots.parquet` (µs, bytes/s) | DataFrame: `id` + `SNAPSHOT_FIELDS` in canonical units, sorted by `id`, `t_s` |
 | `check_tests(tests)`, `check_snapshots(snaps, tests=None)` | DataFrames above | nothing, or `DataError` naming every broken filter |
 | `snapshots_by_test(snaps)` | snapshot DataFrame | `dict[id, Snapshots]` |
-| `convert_raw(raw)` | dict of raw columns in M-Lab units (µs, bytes/s) | `Snapshots`. The one unit conversion, used by both loaders |
+| `convert_raw(raw)` | dict of raw columns in M-Lab units (µs, bytes/s) | `Snapshots`. The one unit conversion, used by both loaders. Sets the `MinRTT` sentinel (2³² − 1 µs, "no RTT sample yet") to 0 |
 | `snapshots_from_ndt7(measurements)` | list of ndt7 server measurements (`TCPInfo`, `BBRInfo` blocks; µs, bytes/s) | `Snapshots`, identical to the Parquet path (parity test) |
 | `ended_by(tests, T)` | tests DataFrame, T in s | bool array: the test was over at T (final time ≤ T), so it's excluded at T |
 | `features_table(tests, snaps_by_id, T)` | tests of one split, `dict[id, Snapshots]`, T in s | `FeatureTable`: kept `ids`, `rows` (`Features`), `countries`, `y_mbps`, and the counts `n_total`, `n_test_over`, `n_too_few` (`.exclusions` for `report_by_t`) |
@@ -46,7 +46,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | Function / name | Input | Output |
 |---|---|---|
 | `T_VALUES`, `MIN_SNAPSHOTS` | | `(1.0, 2.0, 3.0)` s; 2 |
-| `SEQUENCE_FEATURE_NAMES` | | 19 per-snapshot columns: `t`, `dt` (s), `tput_cum`, `tput_inst`, `bbr_bw`, `delivery_rate` (log1p Mbps), `rtt`, `rttvar`, `min_rtt` (ms), `rtt_ratio`, `cwnd` (log1p packets), `retrans_rate`, `rwnd_limited_frac`, `sndbuf_limited_frac`, `ca_open` … `ca_loss` (one-hot) |
+| `SEQUENCE_FEATURE_NAMES` | | 19 per-snapshot columns: `t`, `dt` (s), `tput_cum`, `tput_inst`, `bbr_bw`, `delivery_rate` (log1p Mbps), `rtt`, `rttvar`, `min_rtt` (ms), `rtt_ratio` (1 where `min_rtt` is 0), `cwnd` (log1p packets), `retrans_rate`, `rwnd_limited_frac`, `sndbuf_limited_frac` (both clipped to [0, 1]), `ca_open` … `ca_loss` (one-hot) |
 | `AGGREGATE_NUMERIC_NAMES` | | 26 columns: `last_<each sequence feature>`, `tput_inst_max`, `tput_inst_slope`, `bbr_bw_max`, `bbr_bw_slope` (log1p Mbps, per s for slopes), `n_snapshots`, `dt_mean` (s), `T` (s) |
 | `cut_at(snapshots, T)` | `Snapshots`, T in s | `Snapshots` with `t_s ≤ T` only |
 | `sequence_features(snapshots)` | cut `Snapshots` | float64 `(n, 19)` |
