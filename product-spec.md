@@ -282,7 +282,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
     "confidence": 0.91,
     "expected_error": {"median_rel": 0.21, "source": "validation, T=1s"},
     "bytes_saved_est": 94371840,
-    "model_version": "2026.12.24-gru-a41c09"
+    "model_version": "2026.12.24-xgb-a41c09"
   }
   ```
 
@@ -457,7 +457,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | 5 | M | Shared library | `data.py`, `features.py` (cut at T, sequence + aggregate), `evaluation.py` (time split, ASN hold-out, metrics); split-leakage test; feature parity fixture | Wed Dec 16 | Done (Dec 14) |
 | 6 | M | Notebook: EDA | Section 9 EDA list; baselines A and B by T | Fri Dec 18 | Done (Dec 17) |
 | 7 | M | Notebook: classic models | Ridge, XGBoost tuned; results by T; feature importance. **Gate:** XGBoost beats baseline A at T = 1 s | Sun Dec 20 | Done (Dec 17) |
-| 8 | M (+S) | Notebook: neural networks | MLP + GRU, the variation table, tuning, checkpoints, 3 seeds for the final NN; **S:** MLflow, early-stop head | Wed Dec 23 | ☐ |
+| 8 | M (+S) | Notebook: neural networks | MLP + GRU, the variation table, tuning, checkpoints, 3 seeds for the final NN; **S:** MLflow, early-stop head | Wed Dec 23 | Done (Dec 17; S items in #15) |
 | 9 | M | `train.py` + ONNX | Trains the chosen model; ONNX export + parity test; `models/`, `web/results.json`; metric-pinning test | Thu Dec 24 | ☐ |
 | 10 | M | `predict.py` + tests | `/predict`, `/predict/example/{name}`, `/`, `/healthz`, `/metrics`; Pydantic models; API smoke tests; `examples/` | Fri Dec 25 | ☐ |
 | 11 | M | Container | `Dockerfile` (uv, no `train` group, Lambda Web Adapter); CI image build; `make docker-build docker-run`; local test on the Mac | Fri Dec 25 | ☐ |
@@ -506,6 +506,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 ## 12. Could-tier and stretch (after submission)
 
 - **ShellCheck for `scripts/`** (decided Dec 13): add `scripts/**` to CI with a ShellCheck step, so maintainer scripts like `bootstrap-state.sh` get checked. Not plan work before submission.
+- **Longer GRU training** (decided Dec 17): the tuned GRU was still improving at the 40-epoch limit (best epochs 38, 34, 38) and trailed XGBoost by 0.3 points at T = 1 s on validation, while beating it at T = 2 s and under 10 Mbps. Re-run it with a higher limit, and compare on the test split.
 - **ndt7 probe CronJob** (on kind or EKS): runs real ndt7 downloads rarely, stops early on the model's decision, and records predicted vs. actual throughput and bytes saved. Respect M-Lab's fair-use guidance.
 - **EKS** deployment of the Helm chart (record, then destroy the same day).
 - **KServe** InferenceService for the ONNX model; canary between two models.
