@@ -82,3 +82,10 @@ All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the tes
 - **Decision:** `POST /predict` uses the largest T in {1, 2, 3} s at or before the latest measurement's `ElapsedTime`, and ignores measurements after it. It returns 422 with a clear message if the latest measurement is under 1 s, or if fewer than 2 snapshots fall at or before T. The response adds `T_s` (the cut used), and `expected_error` is the validation error at that T.
 - **Why:** the model is trained and scored only at T = 1, 2, 3 s, with these same exclusions (spec §3.4), so the API never predicts for an input the model wasn't scored on.
 - **Lands in:** plan line 10, when the trained model replaces the stub. Found while reviewing the API skeleton (#25), where the stub answers any input.
+
+## 2026-12-17: API checked against M-Lab's documented message shape, not live captures
+
+- **Decision:** plan line 10 checks the API's request models against the "Measurement message" example in M-Lab's ndt7 protocol spec, plus the archived measurements in our Parquet. The maintainer doesn't capture live speed tests.
+- **Why:** the archive's `raw.Download.ServerMeasurements` holds the same messages the server sends, so field names and units already match; the spec example catches spelling and type mismatches at no cost.
+- **Found:** the spec's example `TCPInfo` shows 11 fields and no `BBRInfo`. The model also needs `SndCwnd`, `TotalRetrans`, `CAState` and `DeliveryRate`, which M-Lab servers send and archive. The API returns a 422 naming any missing field, and the README says it needs the full `TCP_INFO`.
+- **Not claimed:** that the API was tested against a live ndt7 client.
