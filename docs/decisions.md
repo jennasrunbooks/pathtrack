@@ -76,3 +76,9 @@ All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the tes
 - **XGBoost hyperparameters:** `learning_rate` 0.1, `max_depth` 8, `min_child_weight` 1, `n_estimators` 322 (early stopping on validation log-scale MAE, patience 50, cap 5,000), `tree_method` `hist`, `random_state` 42.
 - **Staged search, not the full grid:** the notebook tunes `max_depth` {4, 6, 8, 10} × `min_child_weight` {1, 10, 100} at learning rate 0.1, then learning rate {0.03, 0.1, 0.3}: 15 fits, about 3 minutes. A full 36-fit grid run outside the notebook (11 minutes) found 0.03 / 8 / 10 at 20.6% at T = 1 s, 0.13 points better than the staged pick. That is within noise, so the notebook keeps the staged search a reviewer can re-run quickly.
 - **Known weak spot:** under 10 Mbps at T = 1 s, XGBoost (55.6%) is worse than baseline A (46.0%); it's level by T = 2 s. Plan line 8 should report the same bucket for the MLP and GRU.
+
+## 2026-12-17: Which T a live request uses
+
+- **Decision:** `POST /predict` uses the largest T in {1, 2, 3} s at or before the latest measurement's `ElapsedTime`, and ignores measurements after it. It returns 422 with a clear message if the latest measurement is under 1 s, or if fewer than 2 snapshots fall at or before T. The response adds `T_s` (the cut used), and `expected_error` is the validation error at that T.
+- **Why:** the model is trained and scored only at T = 1, 2, 3 s, with these same exclusions (spec §3.4), so the API never predicts for an input the model wasn't scored on.
+- **Lands in:** plan line 10, when the trained model replaces the stub. Found while reviewing the API skeleton (#25), where the stub answers any input.

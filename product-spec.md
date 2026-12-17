@@ -276,7 +276,8 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
   ```json
   {
     "predicted_mbps": 87.4,
-    "elapsed_s": 1.0,
+    "T_s": 1.0,
+    "elapsed_s": 1.4,
     "decision": "stop",
     "confidence": 0.91,
     "expected_error": {"median_rel": 0.21, "source": "validation, T=1s"},
@@ -285,7 +286,9 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
   }
   ```
 
-  `decision` and `confidence` are `null` until the early-stop head exists. `expected_error` comes from `web/results.json`, written by `train.py`, never hardcoded.
+  **Which T a request uses (decided Dec 17):** the largest T in {1, 2, 3} s at or before the latest measurement's `ElapsedTime`; measurements after T are ignored. `T_s` is that cut, and `elapsed_s` is the latest measurement's time. The request is rejected with a 422 and a clear message if the latest measurement is under 1 s, or if fewer than 2 snapshots fall at or before T. These are the training exclusions (Section 3.4), so the API never predicts outside what the model was scored on.
+
+  `decision` and `confidence` are `null` until the early-stop head exists. `expected_error` comes from `web/results.json`, written by `train.py`, never hardcoded; it's the served model's validation error at the request's T.
 - **`POST /predict/example/{name}`:** runs a bundled example test (fast, slow, lossy), so reviewers can try it with one `curl` and no payload.
 - **`GET /`:** static results page (`web/index.html` + `web/results.json`).
 - **`GET /healthz`**, **`GET /docs`** (Swagger UI), **`GET /metrics`** (Prometheus: prediction count, inference latency histogram, predicted Mbps histogram).
