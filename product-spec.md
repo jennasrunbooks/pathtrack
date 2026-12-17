@@ -456,7 +456,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | 4 | M | Extract | `sql/extract.sql` (filters from Section 3.4, first 3 s only, final bytes and time); `src/pathtrack/extract.py` + `make extract` with dry run and byte cap; `make data` (verifies `SHA256SUMS`); Jenna runs the extract; Parquet + `SHA256SUMS` + `ATTRIBUTION.md` + `data/README.md` committed | Tue Dec 15 | Done (Dec 14) |
 | 5 | M | Shared library | `data.py`, `features.py` (cut at T, sequence + aggregate), `evaluation.py` (time split, ASN hold-out, metrics); split-leakage test; feature parity fixture | Wed Dec 16 | Done (Dec 14) |
 | 6 | M | Notebook: EDA | Section 9 EDA list; baselines A and B by T | Fri Dec 18 | Done (Dec 17) |
-| 7 | M | Notebook: classic models | Ridge, XGBoost tuned; results by T; feature importance. **Gate:** XGBoost beats baseline A at T = 1 s | Sun Dec 20 | ☐ |
+| 7 | M | Notebook: classic models | Ridge, XGBoost tuned; results by T; feature importance. **Gate:** XGBoost beats baseline A at T = 1 s | Sun Dec 20 | Done (Dec 17) |
 | 8 | M (+S) | Notebook: neural networks | MLP + GRU, the variation table, tuning, checkpoints, 3 seeds for the final NN; **S:** MLflow, early-stop head | Wed Dec 23 | ☐ |
 | 9 | M | `train.py` + ONNX | Trains the chosen model; ONNX export + parity test; `models/`, `web/results.json`; metric-pinning test | Thu Dec 24 | ☐ |
 | 10 | M | `predict.py` + tests | `/predict`, `/predict/example/{name}`, `/`, `/healthz`, `/metrics`; Pydantic models; API smoke tests; `examples/` | Fri Dec 25 | ☐ |
