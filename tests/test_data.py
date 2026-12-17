@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from datetime import date
@@ -68,6 +69,37 @@ def test_convert_raw_sorts_by_time() -> None:
     s = data.convert_raw(raw)
     np.testing.assert_array_equal(s["t_s"], [1.0, 2.0])
     np.testing.assert_array_equal(s["bytes_acked"], [100.0, 200.0])
+
+
+SENTINEL_TEST = "ndt-ls4g6_1791351112_00000000003C7239"
+
+
+def test_minrtt_sentinel_is_zero_in_convert_raw() -> None:
+    raw: dict[str, np.ndarray] = {k: np.zeros(2) for k in data.RAW_TO_CANONICAL}
+    raw["t_us"] = np.asarray([100_000, 200_000])
+    raw["minrtt_us"] = np.asarray([data.MINRTT_SENTINEL_US, 20_000])
+    raw["bbr_minrtt_us"] = np.asarray([data.MINRTT_SENTINEL_US, 19_000])
+    s = data.convert_raw(raw)
+    np.testing.assert_array_equal(s["min_rtt_ms"], [0.0, 20.0])
+    np.testing.assert_array_equal(s["bbr_min_rtt_ms"], [0.0, 19.0])
+
+
+def test_minrtt_sentinel_is_zero_on_both_paths() -> None:
+    """The fixture's real sentinel snapshot (81 ms in) is 0 from Parquet and JSON."""
+    raw = pd.read_parquet(MINI / data.SNAPSHOTS_FILE).sort_values(["id", "t_us"])
+    first = raw[raw["id"] == SENTINEL_TEST].iloc[0]
+    assert first["minrtt_us"] == data.MINRTT_SENTINEL_US
+    assert first["bbr_minrtt_us"] == data.MINRTT_SENTINEL_US
+
+    from_parquet = data.snapshots_by_test(data.load_snapshots(MINI))[SENTINEL_TEST]
+    ndt7 = json.loads((MINI / "ndt7.json").read_text())[SENTINEL_TEST]
+    from_json = data.snapshots_from_ndt7(ndt7)
+    for s in (from_parquet, from_json):
+        assert s["min_rtt_ms"][0] == 0.0
+        assert s["bbr_min_rtt_ms"][0] == 0.0
+        assert s["min_rtt_ms"][1] == pytest.approx(85.913)
+    for f in ("min_rtt_ms", "bbr_min_rtt_ms"):
+        np.testing.assert_array_equal(from_parquet[f], from_json[f])
 
 
 def test_load_fixture_units_and_checks() -> None:
@@ -151,6 +183,14 @@ def test_snapshots_from_ndt7_skips_appinfo_and_sorts() -> None:
     np.testing.assert_array_equal(s["t_s"], [0.3, 0.8])
     np.testing.assert_array_equal(s["bytes_acked"], [1000, 2000])
     np.testing.assert_allclose(s["bbr_bw_mbps"], [1.0, 1.0])
+
+
+def test_snapshots_from_ndt7_minrtt_sentinel_is_zero() -> None:
+    m = _measurement(100_000, MinRTT=data.MINRTT_SENTINEL_US, RTT=0)
+    m["BBRInfo"]["MinRTT"] = data.MINRTT_SENTINEL_US
+    s = data.snapshots_from_ndt7([m, _measurement(200_000, MinRTT=20_000)])
+    np.testing.assert_array_equal(s["min_rtt_ms"], [0.0, 20.0])
+    np.testing.assert_array_equal(s["bbr_min_rtt_ms"], [0.0, 10.0])
 
 
 def test_snapshots_from_ndt7_missing_bbr_is_zero_missing_tcp_raises() -> None:

@@ -82,11 +82,11 @@ SEQUENCE_FEATURE_NAMES: tuple[str, ...] = (
     "rtt",  # ms
     "rttvar",  # ms
     "min_rtt",  # ms
-    "rtt_ratio",  # rtt / min_rtt
+    "rtt_ratio",  # rtt / min_rtt; 1 where min_rtt is 0 (no sample yet)
     "cwnd",  # log1p(packets)
     "retrans_rate",  # bytes_retrans / bytes_acked so far
-    "rwnd_limited_frac",  # cumulative rwnd-limited time / t
-    "sndbuf_limited_frac",  # cumulative sndbuf-limited time / t
+    "rwnd_limited_frac",  # cumulative rwnd-limited time / t, clipped to [0, 1]
+    "sndbuf_limited_frac",  # cumulative sndbuf-limited time / t, clipped to [0, 1]
     *(f"ca_{s}" for s in CA_STATES),  # one-hot
 )
 """Per-snapshot sequence features (GRU input), in column order."""
@@ -152,6 +152,15 @@ def _safe_div(num: FloatArray, den: FloatArray, fill: float) -> FloatArray:
     return out
 
 
+def _limited_frac(limited_s: FloatArray, t: FloatArray) -> FloatArray:
+    """Share of elapsed time spent limited, clipped to [0, 1].
+
+    The kernel's limited time can run slightly ahead of ``ElapsedTime`` (187
+    snapshots in the extract, spec §3.4), so the raw ratio can exceed 1.
+    """
+    return np.clip(_safe_div(limited_s, t, 0.0), 0.0, 1.0)
+
+
 def sequence_features(snapshots: Snapshots) -> FloatArray:
     """Per-snapshot features (spec §4 table) for already-cut snapshots.
 
@@ -198,8 +207,8 @@ def sequence_features(snapshots: Snapshots) -> FloatArray:
         _safe_div(
             np.asarray(snapshots["bytes_retrans"], dtype=np.float64), bytes_acked, 0.0
         ),
-        _safe_div(np.asarray(snapshots["rwnd_limited_s"], dtype=np.float64), t, 0.0),
-        _safe_div(np.asarray(snapshots["sndbuf_limited_s"], dtype=np.float64), t, 0.0),
+        _limited_frac(np.asarray(snapshots["rwnd_limited_s"], dtype=np.float64), t),
+        _limited_frac(np.asarray(snapshots["sndbuf_limited_s"], dtype=np.float64), t),
     ]
     return np.column_stack([*cols, onehot]).astype(np.float64)
 

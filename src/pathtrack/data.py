@@ -3,6 +3,8 @@
 M-Lab mixes units: ``TCPInfo`` times and RTTs are µs, ``a.MinRTT`` is ms, and
 ``BBRInfo.BW`` and ``DeliveryRate`` are bytes/s. :func:`convert_raw` converts them,
 in this one place, to seconds, ms and Mbps (bytes and packets stay as they are).
+It also sets the ``MinRTT`` sentinel (2³² − 1 µs, "no RTT sample yet") to 0, the
+same "missing" convention as BBR's bandwidth (spec §3.4, decision of Dec 15).
 Both inputs go through it:
 
 - the Parquet (:func:`load_snapshots`, then :func:`snapshots_by_test`), for
@@ -52,6 +54,10 @@ US_PER_S = 1_000_000.0
 US_PER_MS = 1_000.0
 BITS_PER_BYTE = 8.0
 BITS_PER_MBIT = 1e6  # bytes/s * 8 / 1e6 = Mbps
+
+# The kernel reports MinRTT as 2^32 - 1 µs before its first RTT sample (spec §3.4).
+MINRTT_SENTINEL_US = 4_294_967_295
+SENTINEL_COLUMNS = ("minrtt_us", "bbr_minrtt_us")
 
 # Spec §3.4 filters, as in sql/extract.sql.
 FULL_LENGTH_S = (9.0, 15.5)
@@ -113,6 +119,8 @@ def _convert_columns(raw: Mapping[str, Any]) -> Snapshots:
     out: Snapshots = {}
     for raw_name, (name, mul, div) in RAW_TO_CANONICAL.items():
         values = np.asarray(raw[raw_name])
+        if raw_name in SENTINEL_COLUMNS:
+            values = np.where(values == MINRTT_SENTINEL_US, 0, values)
         if name == "ca_state":
             out[name] = values.astype(np.int64)
         else:
@@ -125,7 +133,8 @@ def convert_raw(raw: Mapping[str, Any]) -> Snapshots:
 
     ``raw`` maps every key of :data:`RAW_TO_CANONICAL` (the Parquet column names:
     µs, bytes/s, bytes, packets) to a 1-D array. Returns seconds, ms and Mbps,
-    float64 except ``ca_state`` (int64), sorted by time (stable sort).
+    float64 except ``ca_state`` (int64), sorted by time (stable sort). A
+    ``MinRTT`` of :data:`MINRTT_SENTINEL_US` (either block) becomes 0 ms.
     """
     conv = _convert_columns(raw)
     order = np.argsort(conv["t_s"], kind="stable")
