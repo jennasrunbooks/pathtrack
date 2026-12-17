@@ -63,3 +63,9 @@ Dated record of PathTrack decisions. Newest at the bottom.
 - **Limited fractions:** `rwnd_limited_frac` and `sndbuf_limited_frac` are clipped to 1 (187 snapshots have more limited time than elapsed time).
 - **Baseline B fallback:** where BBR has no estimate yet (`bbr_bw` = 0), baseline B uses baseline A (3 rows in all), so A and B are scored on the same tests.
 - **Baselines on every set:** baselines A and B are reported on the test split and the ASN hold-out in the EDA, since nothing is fitted or chosen from them. Trained models are still scored there only once, in the final table.
+
+## 2026-12-17: Which T a live request uses
+
+- **Decision:** `POST /predict` uses the largest T in {1, 2, 3} s at or before the latest measurement's `ElapsedTime`, and ignores measurements after it. It returns 422 with a clear message if the latest measurement is under 1 s, or if fewer than 2 snapshots fall at or before T. The response adds `T_s` (the cut used), and `expected_error` is the validation error at that T.
+- **Why:** the model is trained and scored only at T = 1, 2, 3 s, with these same exclusions (spec §3.4), so the API never predicts for an input the model wasn't scored on.
+- **Lands in:** plan line 10, when the trained model replaces the stub. Found while reviewing the API skeleton (#25), where the stub answers any input.
