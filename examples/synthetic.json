@@ -1,0 +1,270 @@
+{
+  "description": "SYNTHETIC: made up for the API skeleton (issue #8), not a real M-Lab test. A ~50 Mbps path with a 24 ms base RTT, 2 s of ndt7 messages. Its true final throughput is undefined.",
+  "measurements": [
+    {
+      "ConnectionInfo": {
+        "Client": "192.0.2.10:51234",
+        "Server": "198.51.100.20:443",
+        "UUID": "synthetic-0001"
+      },
+      "Origin": "server",
+      "Test": "download"
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "BBRInfo": {
+        "BW": 1158750,
+        "MinRTT": 24310,
+        "PacingGain": 739,
+        "CwndGain": 739,
+        "ElapsedTime": 243000
+      },
+      "TCPInfo": {
+        "State": 1,
+        "CAState": 0,
+        "RTT": 26100,
+        "RTTVar": 1566,
+        "MinRTT": 24310,
+        "SndCwnd": 40,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "BytesAcked": 273375,
+        "BytesSent": 331295,
+        "RWndLimited": 0,
+        "SndBufLimited": 0,
+        "BusyTime": 270000,
+        "DeliveryRate": 1125000,
+        "ElapsedTime": 243000
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "BBRInfo": {
+        "BW": 3991250,
+        "MinRTT": 24310,
+        "PacingGain": 739,
+        "CwndGain": 739,
+        "ElapsedTime": 491000
+      },
+      "TCPInfo": {
+        "State": 1,
+        "CAState": 0,
+        "RTT": 33800,
+        "RTTVar": 2027,
+        "MinRTT": 24310,
+        "SndCwnd": 118,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "BytesAcked": 1234375,
+        "BytesSent": 1405239,
+        "RWndLimited": 0,
+        "SndBufLimited": 0,
+        "BusyTime": 518000,
+        "DeliveryRate": 3875000,
+        "ElapsedTime": 491000
+      }
+    },
+    {
+      "AppInfo": {
+        "NumBytes": 1209687,
+        "ElapsedTime": 501000
+      },
+      "Origin": "client",
+      "Test": "download"
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "BBRInfo": {
+        "BW": 6051250,
+        "MinRTT": 24310,
+        "PacingGain": 739,
+        "CwndGain": 739,
+        "ElapsedTime": 768000
+      },
+      "TCPInfo": {
+        "State": 1,
+        "CAState": 3,
+        "RTT": 41200,
+        "RTTVar": 2472,
+        "MinRTT": 24310,
+        "SndCwnd": 196,
+        "TotalRetrans": 3,
+        "BytesRetrans": 4344,
+        "BytesAcked": 2861750,
+        "BytesSent": 3145558,
+        "RWndLimited": 0,
+        "SndBufLimited": 0,
+        "BusyTime": 795000,
+        "DeliveryRate": 5875000,
+        "ElapsedTime": 768000
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "BBRInfo": {
+        "BW": 6501875,
+        "MinRTT": 24310,
+        "PacingGain": 256,
+        "CwndGain": 512,
+        "ElapsedTime": 1004000
+      },
+      "TCPInfo": {
+        "State": 1,
+        "CAState": 0,
+        "RTT": 31300,
+        "RTTVar": 1878,
+        "MinRTT": 24310,
+        "SndCwnd": 168,
+        "TotalRetrans": 3,
+        "BytesRetrans": 4344,
+        "BytesAcked": 4351500,
+        "BytesSent": 4594764,
+        "RWndLimited": 0,
+        "SndBufLimited": 0,
+        "BusyTime": 1030999,
+        "DeliveryRate": 6312500,
+        "ElapsedTime": 1004000
+      }
+    },
+    {
+      "AppInfo": {
+        "NumBytes": 4264470,
+        "ElapsedTime": 1014000
+      },
+      "Origin": "client",
+      "Test": "download"
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "BBRInfo": {
+        "BW": 6514750,
+        "MinRTT": 24310,
+        "PacingGain": 256,
+        "CwndGain": 512,
+        "ElapsedTime": 1262000
+      },
+      "TCPInfo": {
+        "State": 1,
+        "CAState": 0,
+        "RTT": 29800,
+        "RTTVar": 1788,
+        "MinRTT": 24310,
+        "SndCwnd": 171,
+        "TotalRetrans": 3,
+        "BytesRetrans": 4344,
+        "BytesAcked": 5996250,
+        "BytesSent": 6243858,
+        "RWndLimited": 0,
+        "SndBufLimited": 0,
+        "BusyTime": 1289000,
+        "DeliveryRate": 6375000,
+        "ElapsedTime": 1262000
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "BBRInfo": {
+        "BW": 6373125,
+        "MinRTT": 24310,
+        "PacingGain": 256,
+        "CwndGain": 512,
+        "ElapsedTime": 1507000
+      },
+      "TCPInfo": {
+        "State": 1,
+        "CAState": 0,
+        "RTT": 30400,
+        "RTTVar": 1824,
+        "MinRTT": 24310,
+        "SndCwnd": 166,
+        "TotalRetrans": 4,
+        "BytesRetrans": 5792,
+        "BytesAcked": 7512187,
+        "BytesSent": 7752555,
+        "RWndLimited": 4000,
+        "SndBufLimited": 0,
+        "BusyTime": 1533999,
+        "DeliveryRate": 6187500,
+        "ElapsedTime": 1507000
+      }
+    },
+    {
+      "AppInfo": {
+        "NumBytes": 7361943,
+        "ElapsedTime": 1517000
+      },
+      "Origin": "client",
+      "Test": "download"
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "BBRInfo": {
+        "BW": 6514750,
+        "MinRTT": 24310,
+        "PacingGain": 256,
+        "CwndGain": 512,
+        "ElapsedTime": 1751000
+      },
+      "TCPInfo": {
+        "State": 1,
+        "CAState": 0,
+        "RTT": 29600,
+        "RTTVar": 1776,
+        "MinRTT": 24310,
+        "SndCwnd": 170,
+        "TotalRetrans": 4,
+        "BytesRetrans": 5792,
+        "BytesAcked": 9061587,
+        "BytesSent": 9307747,
+        "RWndLimited": 8000,
+        "SndBufLimited": 0,
+        "BusyTime": 1777999,
+        "DeliveryRate": 6350000,
+        "ElapsedTime": 1751000
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "BBRInfo": {
+        "BW": 6463250,
+        "MinRTT": 24310,
+        "PacingGain": 256,
+        "CwndGain": 512,
+        "ElapsedTime": 2009000
+      },
+      "TCPInfo": {
+        "State": 1,
+        "CAState": 0,
+        "RTT": 30100,
+        "RTTVar": 1806,
+        "MinRTT": 24310,
+        "SndCwnd": 169,
+        "TotalRetrans": 4,
+        "BytesRetrans": 5792,
+        "BytesAcked": 10680537,
+        "BytesSent": 10925249,
+        "RWndLimited": 12000,
+        "SndBufLimited": 0,
+        "BusyTime": 2036000,
+        "DeliveryRate": 6275000,
+        "ElapsedTime": 2009000
+      }
+    },
+    {
+      "AppInfo": {
+        "NumBytes": 10466926,
+        "ElapsedTime": 2018999
+      },
+      "Origin": "client",
+      "Test": "download"
+    }
+  ]
+}

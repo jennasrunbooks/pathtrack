@@ -84,8 +84,10 @@ onnx: ## Export the trained model to models/model.onnx
 
 # --- Serving and container (stubs) -------------------------------------------
 
+# Until plan line 9 writes models/model.onnx, use the stub:
+#   PATHTRACK_MODEL=tests/fixtures/stub_model.onnx make serve
 serve: ## Run the API locally on port PORT (default 8080)
-	@$(call not_yet,10)
+	uv run uvicorn predict:app --port $${PORT:-8080}
 
 docker-build: ## Build the service image (host only)
 	@$(call not_yet,11)
