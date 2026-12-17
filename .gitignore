@@ -225,6 +225,7 @@ __marimo__/
 # PathTrack
 data/raw/
 mlruns/
+checkpoints/
 .venv-mac/
 .DS_Store
 

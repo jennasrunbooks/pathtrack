@@ -82,3 +82,18 @@ All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the tes
 - **Decision:** `POST /predict` uses the largest T in {1, 2, 3} s at or before the latest measurement's `ElapsedTime`, and ignores measurements after it. It returns 422 with a clear message if the latest measurement is under 1 s, or if fewer than 2 snapshots fall at or before T. The response adds `T_s` (the cut used), and `expected_error` is the validation error at that T.
 - **Why:** the model is trained and scored only at T = 1, 2, 3 s, with these same exclusions (spec §3.4), so the API never predicts for an input the model wasn't scored on.
 - **Lands in:** plan line 10, when the trained model replaces the stub. Found while reviewing the API skeleton (#25), where the stub answers any input.
+
+## 2026-12-17: Neural networks trained; XGBoost is the served model (plan line 8)
+
+All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the test split or the ASN hold-out.
+
+- **Served model: XGBoost** (the plan line 7 settings), at 20.8% / 12.5% / 9.7%. It has the lowest MdRE at T = 1 s, so the T = 2 s tie-break isn't needed. `train.py` (plan line 9) exports it with `onnxmltools`.
+- **GRU, second:** 21.1% / 12.2% / 9.7% (learning rate 1e-3, hidden size 32, no extra layer, no dropout), and 21.1% ± 0.1 at T = 1 s over seeds 42–44. It beats XGBoost at T = 2 s and has a lower p90 at T = 1 s (89.6% vs 92.2%), but the rule ranks T = 1 s first. Its gap to XGBoost (0.3 points) is larger than its seed spread.
+- **MLP, third:** 21.2% / 13.3% / 10.5% (learning rate 1e-2, 64 units, one hidden layer, no dropout); 21.5% ± 0.4 at T = 1 s over 3 seeds.
+- **Loss:** Huber with `delta` = 0.1 on `log(Mbps)`, picked on the MLP (21.3% vs 22.9% at T = 1 s for the default 1.0) and kept for both networks. Same reason as XGBoost's absolute error: the metric is a median.
+- **Variation table, staged:** learning rate, then inner-layer size, extra layer, dropout, each from the previous stage's best (about 10 runs per network instead of the 36 and 54 of a full grid). Every value in spec §5.2 is run. Dropout and the extra layer hurt both networks: with 145,388 training rows, neither overfits.
+- **GRU inputs:** the 19 standardized sequence columns as a packed sequence, plus `T` and the country one-hot joined to the last hidden state before the output layer.
+- **Training:** Adam, batches of 512, at most 40 epochs, early stopping on the selection key (MdRE at T = 1 s, then 2 s) with patience 5, best epoch kept. PyTorch runs on 2 threads: faster than 12 for these small layers, and a fixed thread count should keep results the same on other machines (repeat runs here are identical; not checked on another machine). Section 4 takes 29 minutes; the whole notebook about 33.
+- **Sequence standardization:** `fit_feature_spec` now pools each training test's longest kept cut once (from the #21 QA review), so the 906 training tests already over by 3 s count (887 of them are kept at T = 1 or 2 s). Aggregate statistics, and so the classic models' results, are unchanged.
+- **Not done, and could change the ranking:** the tuned GRU's best epoch was 38 of 40, so it was still improving slowly. A longer limit might close part of the 0.3-point gap; it wasn't tried, to keep the notebook near half an hour.
+- **Weak spot, still open:** under 10 Mbps at T = 1 s every learned model is worse than baseline A (46.0%): GRU 49.1%, MLP 55.2%, XGBoost 55.6%.

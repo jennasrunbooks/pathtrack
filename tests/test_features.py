@@ -228,14 +228,14 @@ def test_committed_data_has_no_sentinel_and_no_fraction_above_one() -> None:
 
 
 def _rows(tests, snaps_by_id):
-    return [
-        r for T in F.T_VALUES for r in data.features_table(tests, snaps_by_id, T).rows
-    ]
+    """Kept rows at every T, and the test id of each."""
+    tables = [data.features_table(tests, snaps_by_id, T) for T in F.T_VALUES]
+    return [r for t in tables for r in t.rows], [i for t in tables for i in t.ids]
 
 
 def test_fit_feature_spec_and_encode(mini_tests, mini_snaps) -> None:
-    rows = _rows(mini_tests, mini_snaps)
-    spec = F.fit_feature_spec(rows, data.countries_of(mini_tests))
+    rows, ids = _rows(mini_tests, mini_snaps)
+    spec = F.fit_feature_spec(rows, data.countries_of(mini_tests), ids)
     json.dumps(spec)  # plain, serializable
     assert spec["sequence_features"] == list(F.SEQUENCE_FEATURE_NAMES)
     assert spec["aggregate_features"][-1] == "country_other"
@@ -270,9 +270,38 @@ def test_country_list_is_top_n_by_training_count() -> None:
     rows = [F.Features(1.0, np.zeros((2, 19)), np.zeros(26))]
     countries = ["US"] * 5 + ["DE"] * 3 + ["AT"] * 3 + [None] * 9
     countries += [f"X{i:02d}" for i in range(40)]
-    spec = F.fit_feature_spec(rows, countries)
+    spec = F.fit_feature_spec(rows, countries, ["a"])
     assert spec["countries"][:3] == ["US", "AT", "DE"]  # tie broken by code
     assert len(spec["countries"]) == F.N_COUNTRIES
+
+
+def test_sequence_stats_use_each_tests_longest_cut() -> None:
+    # Test "a" is kept at T = 1, 2, 3; test "b" (fast, already over by 3 s) only
+    # at T = 1, 2. Sequence statistics must count each test's longest cut once.
+    def seq(n: int, value: float) -> np.ndarray:
+        x = np.zeros((n, len(F.SEQUENCE_FEATURE_NAMES)))
+        x[:, 0] = value
+        return x
+
+    agg = np.zeros(len(F.AGGREGATE_NUMERIC_NAMES))
+    rows = [
+        F.Features(1.0, seq(2, 1.0), agg),
+        F.Features(2.0, seq(4, 1.0), agg),
+        F.Features(3.0, seq(6, 1.0), agg),
+        F.Features(1.0, seq(2, 10.0), agg),
+        F.Features(2.0, seq(3, 10.0), agg),
+    ]
+    ids = ["a", "a", "a", "b", "b"]
+    spec = F.fit_feature_spec(rows, ["US", "US"], ids)
+    # 6 rows of 1.0 from "a" at 3 s, 3 rows of 10.0 from "b" at 2 s.
+    assert spec["sequence_mean"][0] == pytest.approx((6 * 1.0 + 3 * 10.0) / 9)
+    assert spec["n_train_tests"] == 2
+    assert spec["n_train_rows"] == 5
+    # Row order doesn't matter.
+    spec_rev = F.fit_feature_spec(rows[::-1], ["US", "US"], ids[::-1])
+    assert spec_rev["sequence_mean"] == spec["sequence_mean"]
+    with pytest.raises(ValueError, match="row_ids"):
+        F.fit_feature_spec(rows, ["US"], ids[:-1])
 
 
 # --- Parity: Parquet rows vs the ndt7 JSON the API receives ------------------------
@@ -280,13 +309,15 @@ def test_country_list_is_top_n_by_training_count() -> None:
 
 def test_feature_parity_parquet_vs_ndt7_json(mini_snaps, mini_ndt7) -> None:
     assert set(mini_ndt7) == set(mini_snaps)
-    rows = [
-        r
-        for s in mini_snaps.values()
+    kept = [
+        (tid, r)
+        for tid, s in mini_snaps.items()
         for T in F.T_VALUES
         if isinstance(r := F.features_at(s, T), F.Features)
     ]
-    spec = F.fit_feature_spec(rows, ["US"] * len(mini_snaps))
+    spec = F.fit_feature_spec(
+        [r for _, r in kept], ["US"] * len(mini_snaps), [tid for tid, _ in kept]
+    )
     for tid, measurements in mini_ndt7.items():
         from_json = data.snapshots_from_ndt7(measurements)
         from_parquet = mini_snaps[tid]

@@ -52,8 +52,18 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `sequence_features(snapshots)` | cut `Snapshots` | float64 `(n, 19)` |
 | `aggregate_features(sequence, T)` | `(n ≥ 2, 19)` array | float64 `(26,)` |
 | `features_at(snapshots, T)` | `Snapshots` (cut inside), T in s | `Features(T, sequence, aggregate)` or `Excluded(T, "too_few_snapshots", n)` when fewer than 2 snapshots are at or before T |
-| `fit_feature_spec(rows, train_countries)` | training-split `Features` at every T; one country per training test | JSON-ready dict for `models/feature_spec.json`: feature names, means and stds (one-hot columns 0 and 1), top-30 `countries` |
+| `fit_feature_spec(rows, train_countries, row_ids)` | training-split `Features` at every T; one country per training test; the test id of each row | JSON-ready dict for `models/feature_spec.json`: feature names, means and stds (one-hot columns 0 and 1), top-30 `countries`. Aggregate statistics pool every row; sequence statistics pool each test's longest kept cut once, so fast tests already over by 3 s still count |
 | `encode(features, country, spec)` | `Features`, country code or `None`, the spec | `(sequence, aggregate)`, standardized. `aggregate` ends with the country one-hot (top 30, then `other`) |
+
+**`pathtrack.models`** (torch; imported by the notebook and `train.py`, never by `predict.py`)
+
+| Function / name | Input | Output |
+|---|---|---|
+| `NNConfig` | | one network variation (spec §5.2): `kind` (`"mlp"` or `"gru"`), `size` (dense width or GRU hidden size), `extra_layer`, `dropout`, `lr` (Adam), `huber_delta`, plus `batch_size`, `max_epochs`, `patience` |
+| `MLP`, `GRUNet` | encoded aggregates `(batch, n_agg)`; or padded sequences `(batch, len, 19)` + lengths + static inputs (`T`, country one-hot) | `log(Mbps)`, `(batch,)`. The GRU runs a packed sequence, so padding never reaches it |
+| `NNData`, `pad_sequences(seqs)` | encoded rows of one set | aligned float32 arrays: `y`, `agg`, zero-padded `seq` + `lengths`, `static` |
+| `fit(cfg, train, val, val_key, seed, checkpoint)` | config, two `NNData`, a function from validation `log(Mbps)` predictions to a key (lower is better) | `FitResult`: the network with its best epoch's weights, per-epoch history, time taken. Adam + Huber loss, seeded weights and batch order, early stopping on `val_key`; saves the best weights to `checkpoint` if given |
+| `predict(model, data)` | trained network, `NNData` | `log(Mbps)` per row, float64 |
 
 **`pathtrack.evaluation`** (pandas for the splits; metrics take arrays)
 
