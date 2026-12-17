@@ -83,6 +83,13 @@ All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the tes
 - **Why:** the model is trained and scored only at T = 1, 2, 3 s, with these same exclusions (spec §3.4), so the API never predicts for an input the model wasn't scored on.
 - **Lands in:** plan line 10, when the trained model replaces the stub. Found while reviewing the API skeleton (#25), where the stub answers any input.
 
+## 2026-12-17: API checked against M-Lab's documented message shape, not live captures
+
+- **Decision:** plan line 10 checks the API's request models against the "Measurement message" example in M-Lab's ndt7 protocol spec, plus the archived measurements in our Parquet. The maintainer doesn't capture live speed tests.
+- **Why:** the archive's `raw.Download.ServerMeasurements` holds the same messages the server sends, so field names and units already match; the spec example catches spelling and type mismatches at no cost.
+- **Found:** the spec's example `TCPInfo` shows 11 fields and no `BBRInfo`. The model also needs `SndCwnd`, `TotalRetrans`, `CAState` and `DeliveryRate`, which M-Lab servers send and archive. The API returns a 422 naming any missing field, and the README says it needs the full `TCP_INFO`.
+- **Not claimed:** that the API was tested against a live ndt7 client.
+
 ## 2026-12-17: Neural networks trained; XGBoost is the served model (plan line 8)
 
 All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the test split or the ASN hold-out.
