@@ -84,4 +84,6 @@ typeCheckingMode = "standard"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# predict.py lives at the repo root (a course deliverable), not in src/.
+pythonpath = ["."]
 addopts = "-ra"
