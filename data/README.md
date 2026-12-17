@@ -59,7 +59,19 @@ A deterministic hash sample per day: after the filters, `ORDER BY FARM_FINGERPRI
 
 ## Units
 
-As extracted, M-Lab mixes units: `TCPInfo` times and RTTs are µs, `a.MinRTT` is ms, and `BBRInfo.BW` and `DeliveryRate` are bytes/s. `src/pathtrack/data.py` converts them once, to seconds, ms and Mbps.
+As extracted, M-Lab mixes units: `TCPInfo` times and RTTs are µs, `a.MinRTT` is ms, and `BBRInfo.BW` and `DeliveryRate` are bytes/s. `src/pathtrack/data.py` converts them once, to seconds, ms and Mbps (`RAW_TO_CANONICAL`):
+
+| Raw column (M-Lab units) | Canonical column | Conversion |
+|---|---|---|
+| `t_us` | `t_s` | ÷ 10⁶ |
+| `bytes_acked` | `bytes_acked` | unchanged |
+| `rtt_us`, `rttvar_us`, `minrtt_us` | `rtt_ms`, `rttvar_ms`, `min_rtt_ms` | ÷ 1,000 |
+| `snd_cwnd` | `cwnd` | unchanged (packets) |
+| `total_retrans`, `bytes_retrans` | `total_retrans`, `bytes_retrans` | unchanged |
+| `ca_state` | `ca_state` | unchanged (enum 0–4) |
+| `rwnd_limited_us`, `sndbuf_limited_us`, `busy_time_us` | `rwnd_limited_s`, `sndbuf_limited_s`, `busy_s` | ÷ 10⁶ |
+| `delivery_rate_Bps`, `bbr_bw_Bps` | `delivery_rate_mbps`, `bbr_bw_mbps` | × 8 ÷ 10⁶ |
+| `bbr_minrtt_us` | `bbr_min_rtt_ms` | ÷ 1,000 |
 
 ## Query
 
