@@ -56,3 +56,10 @@ Dated record of PathTrack decisions. Newest at the bottom.
 - **Finding:** on the full extract, the hash picks 601 ASNs (10,802 tests) for the hold-out, and AS7922 alone has 3,467 of those tests (32%).
 - **Decision:** keep the hash rule unchanged, and report hold-out results both with and without the largest ASN.
 - **Not taken:** a rule that caps any one ASN's share of the hold-out. It would change the split and add a rule to explain, and reporting both numbers already shows how much one ISP moves the result.
+
+## 2026-12-15: MinRTT sentinel, limited fractions, baselines on every set
+
+- **`MinRTT` sentinel:** the EDA found 31 early snapshots with `MinRTT` and `BBRInfo.MinRTT` = 2³² − 1 µs ("no RTT sample yet"). `data.py` sets them to 0, the same "missing" convention as BBR's bandwidth, rather than adding a flag column. It never reaches the aggregate features, but it would wreck the GRU's standardization of `min_rtt`, so the fix lands before plan line 8.
+- **Limited fractions:** `rwnd_limited_frac` and `sndbuf_limited_frac` are clipped to 1 (187 snapshots have more limited time than elapsed time).
+- **Baseline B fallback:** where BBR has no estimate yet (`bbr_bw` = 0), baseline B uses baseline A (3 rows in all), so A and B are scored on the same tests.
+- **Baselines on every set:** baselines A and B are reported on the test split and the ASN hold-out in the EDA, since nothing is fitted or chosen from them. Trained models are still scored there only once, in the final table.

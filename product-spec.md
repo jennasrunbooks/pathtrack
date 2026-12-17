@@ -12,7 +12,7 @@
 
 **One-liner:** *PathTrack watches the first second of an internet speed test and predicts its final throughput, letting the test stop early and save most of the bytes it would have sent.*
 
-**Problem.** A speed test runs for about 10 seconds and moves as much data as the path allows: hundreds of megabytes on a fast connection, millions of times a day across M-Lab alone. Most of that traffic only confirms what the first second already suggested. But throughput in the first second is still ramping up (TCP slow start, BBR's startup phase), and the throughput measured up to that point badly underestimates the final number: on the full extract, its median error is 41% at 1 s (full-length tests).
+**Problem.** A speed test runs for about 10 seconds and moves as much data as the path allows: hundreds of megabytes on a fast connection, millions of times a day across M-Lab alone. Most of that traffic only confirms what the first second already suggested. But throughput in the first second is still ramping up (TCP slow start, BBR's startup phase), and the throughput measured up to that point badly underestimates the final number: on the validation week, its median error is 37% at 1 s (40% on full-length tests).
 
 **Solution.**
 1. **Data:** M-Lab's public ndt7 speed tests in BigQuery. Each test carries the server's TCP and BBR state, sampled about 2.7 times a second.
@@ -125,6 +125,8 @@ Figures are from the full extract (Oct 26–Nov 22, 112,000 tests, checked Dec 1
   - **Drop:** other short tests. They were cut off by the client or user, so they have no real "final" throughput.
 - **Zero or missing target (1.4% of the sample):** dropped. A 0 here means "missing", not a measured zero.
 - **Units differ between fields** (µs vs ms, bytes/s vs bits/s). `data.py` converts everything to Mbps and ms in one place.
+- **`MinRTT` sentinel (found Dec 14 in the EDA):** 31 early snapshots (all before 0.63 s) have `MinRTT` and `BBRInfo.MinRTT` = 4,294,967,295 µs (2³² − 1, "no RTT sample yet"), with `RTT` = 0. `data.py` sets both to 0, which means "missing" as it does for BBR's bandwidth (decided Dec 15). With `min_rtt` = 0, `rtt_ratio` is 1.
+- **Limited time above elapsed time:** `RWndLimited` exceeds `ElapsedTime` in 187 snapshots, so `features.py` clips `rwnd_limited_frac` and `sndbuf_limited_frac` to 1. `BusyTime` runs ahead of `ElapsedTime` in 98% of snapshots (it seems to count from connection setup); it isn't a feature.
 - **Heavy-tailed target:** p10 / p50 / p90 / p99 = 5.5 / 66 / 433 / 904 Mbps (sample: 1.1 / 23.8 / 208 / 766). The extract is faster than the sample. The filters drop the slow short tests and keep the fast early exits, but that isn't the whole story: full-length tests alone have a median of 46 Mbps. Model `log(Mbps)`.
 
 ### 3.5 Evidence from the feasibility check (Dec 11)
@@ -215,7 +217,7 @@ Numeric features are standardized with statistics from the **training split only
 
 ### 5.2 Models
 
-All models are compared on the same validation split, and tuned on it. The test split is used once, for the final table.
+All models are compared on the same validation split, and tuned on it. Trained models are scored on the test split and the ASN hold-out once, for the final table. Baselines A and B have nothing to fit or tune, so the EDA reports them on every set.
 
 | Model | Role | What to tune |
 |---|---|---|
@@ -449,8 +451,8 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | 2 | M | Repo access | `jennasrunbooks/pathtrack` created; `jksprattler-agent` fine-grained PAT scoped to it; `dev-agent` env updated | Sat Dec 12 | Done (Dec 12) |
 | 3 | M | Scaffold | `product-spec.md`, `README.md` and `REVIEWING.md` drafts (_TBD_ sections filled by later lines), `AGENTS.md`, `docs/agent-team.md`, `docs/decisions.md`, `LICENSE`, `.gitignore`, `.devcontainer/`, `pyproject.toml` (groups, `[build-system]`, ruff, pyright), `src/pathtrack/__init__.py`, `uv.lock`, `Makefile` skeleton; `spike/` moved in; **PR CI** (path-aware, `ci-ok`), branch protection, Dependabot (uv, github-actions, docker, terraform); labels + milestone | Sun Dec 13 | Done (Dec 13) |
 | 4 | M | Extract | `sql/extract.sql` (filters from Section 3.4, first 3 s only, final bytes and time); `src/pathtrack/extract.py` + `make extract` with dry run and byte cap; `make data` (verifies `SHA256SUMS`); Jenna runs the extract; Parquet + `SHA256SUMS` + `ATTRIBUTION.md` + `data/README.md` committed | Tue Dec 15 | Done (Dec 14) |
-| 5 | M | Shared library | `data.py`, `features.py` (cut at T, sequence + aggregate), `evaluation.py` (time split, ASN hold-out, metrics); split-leakage test; feature parity fixture | Wed Dec 16 | ☐ |
-| 6 | M | Notebook: EDA | Section 9 EDA list; baselines A and B by T | Fri Dec 18 | ☐ |
+| 5 | M | Shared library | `data.py`, `features.py` (cut at T, sequence + aggregate), `evaluation.py` (time split, ASN hold-out, metrics); split-leakage test; feature parity fixture | Wed Dec 16 | Done (Dec 14) |
+| 6 | M | Notebook: EDA | Section 9 EDA list; baselines A and B by T | Fri Dec 18 | Done (Dec 17) |
 | 7 | M | Notebook: classic models | Ridge, XGBoost tuned; results by T; feature importance. **Gate:** XGBoost beats baseline A at T = 1 s | Sun Dec 20 | ☐ |
 | 8 | M (+S) | Notebook: neural networks | MLP + GRU, the variation table, tuning, checkpoints, 3 seeds for the final NN; **S:** MLflow, early-stop head | Wed Dec 23 | ☐ |
 | 9 | M | `train.py` + ONNX | Trains the chosen model; ONNX export + parity test; `models/`, `web/results.json`; metric-pinning test | Thu Dec 24 | ☐ |
