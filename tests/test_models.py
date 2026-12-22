@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from pathtrack import features as F
 from pathtrack import models as M
 
 N_SEQ, N_STATIC, N_AGG = 19, 3, 7
@@ -93,3 +94,15 @@ def test_fit_is_seeded_and_keeps_best_epoch(kind, tmp_path) -> None:
     # Another seed gives other weights.
     c = M.fit(cfg, train, val, _mse_key(val), seed=43)
     assert not np.array_equal(M.predict(a.model, val), M.predict(c.model, val))
+
+
+def test_baselines_read_the_aggregates() -> None:
+    names = F.AGGREGATE_NUMERIC_NAMES
+    agg = np.zeros((2, len(names)))
+    agg[:, names.index("last_tput_cum")] = np.log1p([10.0, 20.0])
+    agg[:, names.index("last_bbr_bw")] = np.log1p([15.0, 0.0])
+    assert M.baseline_a(agg) == pytest.approx([10.0, 20.0])
+    # No BBR estimate in the second row: baseline B falls back to A.
+    assert M.baseline_b(agg) == pytest.approx([15.0, 20.0])
+    with pytest.raises(ValueError, match="0 Mbps"):
+        M.baseline_a(np.zeros((1, len(names))))

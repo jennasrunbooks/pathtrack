@@ -18,7 +18,7 @@ PER_DAY       ?= 4000
 # $(call not_yet,<plan line>)
 not_yet = echo "not yet: plan line $(1)" >&2; exit 1
 
-.PHONY: help extract data train onnx serve test lint typecheck \
+.PHONY: help extract data train train-all serve test lint typecheck \
 	docker-build docker-run ecr-push tf-check helm-lint \
 	kind-up deploy-kind loadtest down
 
@@ -74,13 +74,13 @@ extract: ## BigQuery extract (maintainer only, on the host)
 data: ## Verify the committed Parquet against SHA256SUMS
 	uv run python -m pathtrack.checksums data
 
-# --- Model (stubs) -------------------------------------------------------------
+# --- Model ----------------------------------------------------------------------
 
 train: ## Train the chosen model, export ONNX, write models/ + web/results.json
-	@$(call not_yet,9)
+	uv run --group train python train.py
 
-onnx: ## Export the trained model to models/model.onnx
-	@$(call not_yet,9)
+train-all: ## Same, plus ridge, the MLP and the GRU for the results table (about 8 min)
+	uv run --group train python train.py --all-models
 
 # --- Serving and container (stubs) -------------------------------------------
 

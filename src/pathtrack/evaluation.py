@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -40,6 +40,14 @@ SPLIT_NAMES: tuple[str, ...] = ("train", "validation", "test", "asn_holdout")
 """The four disjoint sets. ``split`` also returns ``asn_holdout_ex_largest``."""
 
 WITHIN = 0.15  # "share within ±15%"
+
+THROUGHPUT_BUCKETS: dict[str, tuple[float, float]] = {
+    "<10": (0.0, 10.0),
+    "10-100": (10.0, 100.0),
+    "100-500": (100.0, 500.0),
+    ">500": (500.0, math.inf),
+}
+"""Final-throughput buckets in Mbps (spec §5.1); each includes its lower edge."""
 
 
 def _asn_key(asn: object) -> str:
@@ -259,3 +267,56 @@ def report_by_t(
             }
         )
     return rows
+
+
+def throughput_buckets(y_true_mbps: npt.ArrayLike) -> list[str]:
+    """The :data:`THROUGHPUT_BUCKETS` label of each test's final Mbps (> 0)."""
+    y = np.asarray(y_true_mbps, dtype=np.float64)
+    edges = [lo for lo, _ in THROUGHPUT_BUCKETS.values()][1:]
+    labels = list(THROUGHPUT_BUCKETS)
+    return [labels[i] for i in np.digitize(y, edges)]
+
+
+def report_by_group(
+    y_true_mbps: npt.ArrayLike,
+    y_pred_mbps: npt.ArrayLike,
+    group_of: Sequence[str | None],
+    groups: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Metrics within each of ``groups``, in that order, for one set at one T.
+
+    ``group_of`` gives each test's group; tests in no listed group are left out.
+    A group without tests is skipped. Both throughputs in Mbps.
+    """
+    y = np.asarray(y_true_mbps, dtype=np.float64)
+    p = np.asarray(y_pred_mbps, dtype=np.float64)
+    if not len(y) == len(p) == len(group_of):
+        raise ValueError(f"{len(y)} targets, {len(p)} predictions, {len(group_of)}")
+    rows = []
+    for group in groups:
+        mask = np.fromiter((g == group for g in group_of), bool, len(group_of))
+        if mask.any():
+            rows.append({"group": group, **asdict(metrics(y[mask], p[mask]))})
+    return rows
+
+
+def bytes_share(
+    bytes_at_t: npt.ArrayLike, final_bytes: npt.ArrayLike
+) -> dict[str, float]:
+    """Bytes sent by T as a fraction of the full test, over one set's tests.
+
+    ``median_share``: the median of each test's own share. ``share_of_total``:
+    all bytes sent by T over all bytes of the full tests, so big tests weigh more.
+    """
+    sent = np.asarray(bytes_at_t, dtype=np.float64)
+    final = np.asarray(final_bytes, dtype=np.float64)
+    if sent.shape != final.shape or sent.size == 0:
+        raise ValueError(
+            f"need matching, non-empty arrays: {sent.shape}, {final.shape}"
+        )
+    if (final <= 0).any() or (sent > final).any():
+        raise ValueError("bytes sent by T must be at most the final bytes (> 0)")
+    return {
+        "median_share": float(np.median(sent / final)),
+        "share_of_total": float(sent.sum() / final.sum()),
+    }

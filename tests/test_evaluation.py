@@ -206,3 +206,28 @@ def test_no_random_splits_in_source() -> None:
     pattern = re.compile(r"train_test_split|KFold|ShuffleSplit|\.sample\(")
     for path in (ROOT / "src" / "pathtrack").glob("*.py"):
         assert not pattern.search(path.read_text()), path.name
+
+
+def test_throughput_buckets_include_their_lower_edge() -> None:
+    got = ev.throughput_buckets([0.5, 9.99, 10, 99.9, 100, 499, 500, 2000])
+    assert got == [b for b in ("<10", "10-100", "100-500", ">500") for _ in range(2)]
+
+
+def test_report_by_group() -> None:
+    y = [10.0, 10.0, 100.0, 50.0]
+    p = [11.0, 13.0, 50.0, 50.0]
+    rows = ev.report_by_group(y, p, ["US", "US", "DE", None], ["DE", "US", "FR"])
+    assert [(r["group"], r["n"]) for r in rows] == [("DE", 1), ("US", 2)]
+    assert [r["mdre"] for r in rows] == pytest.approx([0.5, 0.2])
+    with pytest.raises(ValueError):
+        ev.report_by_group(y, p, ["US"], ["US"])
+
+
+def test_bytes_share() -> None:
+    # Shares 10%, 20%, 50%: median 20%; 1 + 2 + 50 of 120 bytes in total.
+    got = ev.bytes_share([1, 2, 50], [10, 10, 100])
+    assert got == pytest.approx({"median_share": 0.2, "share_of_total": 53 / 120})
+    with pytest.raises(ValueError):
+        ev.bytes_share([11], [10])
+    with pytest.raises(ValueError):
+        ev.bytes_share([], [])

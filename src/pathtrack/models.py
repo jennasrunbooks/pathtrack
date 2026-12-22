@@ -1,4 +1,4 @@
-"""Neural-network definitions and their training loop (spec §5.2). Needs torch.
+"""Baselines, and neural networks with their training loop (spec §5.2). Needs torch.
 
 Imported by ``notebook.ipynb`` and ``train.py``, never by ``predict.py``:
 serving runs the exported ONNX model, and the service image has no torch.
@@ -17,6 +17,9 @@ training-split statistics:
 :func:`fit` trains either one with Adam and Huber loss, scores the validation
 set after every epoch, stops early on the validation key (lower is better) and
 returns the network with its best epoch's weights.
+
+The no-ML baselines, :func:`baseline_a` and :func:`baseline_b`, read their
+prediction straight from the raw aggregates at T.
 """
 
 from __future__ import annotations
@@ -34,7 +37,36 @@ import torch
 from torch import nn
 from torch.nn.utils.rnn import pack_padded_sequence
 
+from pathtrack.features import AGGREGATE_NUMERIC_NAMES
+
 SEED = 42
+
+_TPUT_CUM = AGGREGATE_NUMERIC_NAMES.index("last_tput_cum")
+_BBR_BW = AGGREGATE_NUMERIC_NAMES.index("last_bbr_bw")
+
+
+def baseline_a(aggregates: np.ndarray) -> np.ndarray:
+    """Baseline A, "throughput so far": mean throughput up to T, in Mbps.
+
+    ``aggregates``: raw (not standardized) ``Features.aggregate`` rows, shape
+    ``(n, len(AGGREGATE_NUMERIC_NAMES))``. Raises ``ValueError`` if a row has no
+    bytes acknowledged yet, because a prediction must be > 0.
+    """
+    mbps = np.expm1(aggregates[:, _TPUT_CUM])
+    if (mbps <= 0).any():
+        raise ValueError("baseline A predicted 0 Mbps")
+    return mbps
+
+
+def baseline_b(aggregates: np.ndarray) -> np.ndarray:
+    """Baseline B: BBR's bandwidth estimate at T, in Mbps.
+
+    Same input as :func:`baseline_a`, which it falls back to where BBR has no
+    estimate yet (0), so both baselines cover the same tests.
+    """
+    mbps = np.expm1(aggregates[:, _BBR_BW])
+    return np.where(mbps > 0, mbps, baseline_a(aggregates))
+
 
 Kind = Literal["mlp", "gru"]
 

@@ -212,3 +212,16 @@ def test_import_data_does_not_load_pandas() -> None:
         "assert not bad, bad"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_bytes_sent_uses_the_last_snapshot_at_or_before_t() -> None:
+    tests = data.load_tests(MINI, check=False)
+    snaps = data.snapshots_by_test(data.load_snapshots(MINI, check=False))
+    table = data.features_table(tests, snaps, 2.0)
+    by_t, final = data.bytes_sent(table, tests, snaps)
+    assert len(by_t) == len(final) == len(table.ids) > 0
+    finals = dict(zip(tests["id"], tests["final_bytes_acked"], strict=True))
+    for test_id, sent, total in zip(table.ids, by_t, final, strict=True):
+        s = snaps[test_id]
+        assert sent == s["bytes_acked"][s["t_s"] <= 2.0].max()
+        assert total == finals[test_id]
