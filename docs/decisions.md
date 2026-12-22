@@ -104,3 +104,20 @@ All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the tes
 - **Sequence standardization:** `fit_feature_spec` now pools each training test's longest kept cut once (from the #21 QA review), so the 906 training tests already over by 3 s count (887 of them are kept at T = 1 or 2 s). Aggregate statistics, and so the classic models' results, are unchanged.
 - **Not done, and could change the ranking:** the tuned GRU's best epoch was 38 of 40, so it was still improving slowly. A longer limit might close part of the 0.3-point gap; it wasn't tried, to keep the notebook near half an hour.
 - **Weak spot, still open:** under 10 Mbps at T = 1 s every learned model is worse than baseline A (46.0%): GRU 49.1%, MLP 55.2%, XGBoost 55.6%.
+
+## 2026-12-22: Served model exported and scored on the test split (plan line 9)
+
+- **Final numbers** (MdRE at T = 1 / 2 / 3 s, from `web/results.json`), scored once the model was fixed; nothing was chosen from them:
+
+  | Set | XGBoost (served) | Baseline A |
+  |---|---|---|
+  | Validation | 20.8% / 12.5% / 9.7% | 36.7% / 19.7% / 13.6% |
+  | Test (Nov 16–22) | 21.0% / 12.8% / 10.0% | 36.9% / 20.0% / 13.7% |
+  | ASN hold-out | 15.3% / 9.3% / 7.3% | 28.5% / 14.6% / 10.0% |
+  | ASN hold-out without AS7922 | 18.4% / 11.3% / 8.6% | 30.6% / 16.5% / 11.4% |
+
+- **The hold-out is easier, not a sign of better generalization:** baseline A is also better there than on the test split. Compare the model with the baseline on the same set.
+- **Trained on the training split only,** not refitted on train + validation: early stopping needs validation, and `expected_error` is only honest if the model hasn't trained on it.
+- **Scored through ONNX Runtime,** so the numbers describe the deployed file. It differs from XGBoost by at most 8.1e-6 in `log(Mbps)` over all 72,905 validation rows (limit 1e-4).
+- **Pinning:** the tests retrain on the committed data and allow 0.5 points on validation MdRE; scoring the committed ONNX file again must agree to 0.01 points. The numbers were made on Linux aarch64, where two runs on different thread counts gave identical files.
+- **`expected_error` is keyed by T,** because the API reports the error at the T each request uses (decision of Dec 17).

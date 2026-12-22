@@ -59,6 +59,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 
 | Function / name | Input | Output |
 |---|---|---|
+| `baseline_a(aggregates)`, `baseline_b(aggregates)` | raw (not standardized) `Features.aggregate` rows, `(n, 26)` | Mbps, `(n,)`: throughput so far, and BBR's bandwidth estimate. B falls back to A where BBR has no estimate yet |
 | `NNConfig` | | one network variation (spec §5.2): `kind` (`"mlp"` or `"gru"`), `size` (dense width or GRU hidden size), `extra_layer`, `dropout`, `lr` (Adam), `huber_delta`, plus `batch_size`, `max_epochs`, `patience` |
 | `MLP`, `GRUNet` | encoded aggregates `(batch, n_agg)`; or padded sequences `(batch, len, 19)` + lengths + static inputs (`T`, country one-hot) | `log(Mbps)`, `(batch,)`. The GRU runs a packed sequence, so padding never reaches it |
 | `NNData`, `pad_sequences(seqs)` | encoded rows of one set | aligned float32 arrays: `y`, `agg`, zero-padded `seq` + `lengths`, `static` |
@@ -87,7 +88,33 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `models/feature_spec.json` | `train.py` | `predict.py` (feature order, standardization statistics) |
 | `web/results.json` | `train.py` | `predict.py` (`expected_error`, `model_version`), `web/index.html` |
 
-_TBD (plan line 9): schemas of `feature_spec.json` and `results.json`._
+`train.py` (`make train`, under a minute on CPU) writes the three model artifacts together, and nothing if a step fails. `tests/test_train.py` retrains the model and checks that the committed files agree with each other.
+
+**`models/model.onnx`**: the served XGBoost, one `TreeEnsembleRegressor` node.
+
+- input `x`: float32 `(batch, 57)`, the `aggregate` vector from `features.encode`
+- output `log_mbps`: float32 `(batch, 1)`, natural log of the predicted Mbps
+
+**`models/feature_spec.json`**: the dict from `fit_feature_spec`, fitted on the training split.
+
+| Key | Content |
+|---|---|
+| `version`, `T_values`, `min_snapshots` | spec version; the cuts, s; fewest snapshots a row needs |
+| `sequence_features`, `sequence_mean`, `sequence_std` | 19 names in order, with their standardization statistics |
+| `aggregate_features`, `aggregate_mean`, `aggregate_std` | the 57 model inputs in order (26 aggregates, 30 countries, `country_other`), with their statistics |
+| `countries` | top 30 country codes by training tests |
+| `n_train_rows`, `n_train_tests` | training rows (one per test and T) and distinct tests |
+
+**`web/results.json`**: errors are fractions (0.21 = 21%).
+
+| Key | Content |
+|---|---|
+| `model_version` | `<UTC date>-xgb-<commit>`: the commit `train.py` ran from. `-dirty` is added if the code or data had uncommitted changes; a test rejects that in a committed file |
+| `expected_error` | keyed by T (`"1"`, `"2"`, `"3"`): `{"median_rel", "source"}`, the served model's validation MdRE. `predict.py` picks the entry for the request's T (plan line 10) |
+| `model` | name, hyperparameters, `n_trees` kept by early stopping, `n_train_rows` |
+| `trained_on` | platform, Python and XGBoost versions |
+| `asn_holdout` | `HoldoutSummary`: tests, ASNs, the largest ASN and its share |
+| `sets` | `validation`, `test`, `asn_holdout`, `asn_holdout_ex_largest` → `served`, `baseline_a`, `baseline_b` → the rows of `evaluation.report_by_t`, one per T |
 
 ## Serving
 
