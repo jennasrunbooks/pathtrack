@@ -247,7 +247,7 @@ All models are compared on the same validation split, and tuned on it. Trained m
 
 A parity test checks that the ONNX output matches the original model to 1e-4 on a fixed batch.
 
-**Early-stop head (Should).** A classifier on the same inputs predicts "the regression error at T is within ±15%". The API turns it into `stop` or `continue`. Without it, the API returns the prediction only (`decision: null`). Evaluated as the share of bytes saved against the share of tests that stopped with an error over 15%, compared with stopping at a fixed T. This is also the one like-for-like comparison with TurboTest (Section 5.4).
+**Early-stop head (Should).** A classifier on the same inputs predicts "the regression error at T is within ±15%". The API turns it into `stop` or `continue` (Section 6). Evaluated as the share of bytes saved against the share of tests that stopped with an error over 15%, compared with stopping at a fixed T. This is also the one like-for-like comparison with TurboTest (Section 5.4).
 
 ### 5.3 Splits
 
@@ -290,7 +290,9 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
 
   **Optional `country`** (decided Dec 22): a two-letter code next to `measurements`, because ndt7 messages don't carry it and the model uses it. Without it, the model input is `country_other`, which costs 0.1–0.4 points of validation MdRE.
 
-  `decision` and `confidence` are `null` until the early-stop head exists. `expected_error` comes from `web/results.json`, written by `train.py`, never hardcoded; it's the served model's validation error at the request's T. `model_version` is the training date, the model name and the first 6 characters of `models/model.onnx`'s SHA-256 (decided Dec 21): a commit hash from a branch disappears in a squash merge, but the file hash can always be checked.
+  **Early-stop decision** (served since Dec 22): `confidence` is the classifier's probability that the prediction is within ±15% of the final speed, and `decision` is `"stop"` from 0.49 up, else `"continue"`. `bytes_saved_est` is a rough, low-side estimate for `"stop"`, else `null`. The API keeps no state: a client asks at 1, 2 and 3 s and stops at the first `"stop"`.
+
+  `expected_error` comes from `web/results.json`, written by `train.py`, never hardcoded; it's the served model's validation error at the request's T. `model_version` is the training date, the model name and the first 6 characters of `models/model.onnx`'s SHA-256 (decided Dec 21): a commit hash from a branch disappears in a squash merge, but the file hash can always be checked.
 - **`POST /predict/example/{name}`:** runs a bundled example test (fast, slow, lossy), so reviewers can try it with one `curl` and no payload.
 - **`GET /`:** static results page (`web/index.html` + `web/results.json`).
 - **`GET /healthz`**, **`GET /docs`** (Swagger UI), **`GET /metrics`** (Prometheus: prediction count, inference latency histogram, predicted Mbps histogram).
