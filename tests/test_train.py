@@ -1,8 +1,8 @@
 """train.py: ONNX parity, metric pinning, and the committed artifacts agreeing.
 
 These tests retrain the served model and the early-stop classifier on the committed
-data (about a minute), reading and validation splits only. The test split and the ASN hold-out are scored by
-``train.py`` and nowhere else.
+data (about a minute), reading the training and validation splits only. The test
+split and the ASN hold-out are scored by ``train.py`` and nowhere else.
 
 **Pinning tolerances.** ``web/results.json`` names the platform it was made on
 (``trained_on``; Linux aarch64). Retraining there gives the same numbers;
