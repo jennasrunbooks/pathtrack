@@ -105,19 +105,25 @@ All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the tes
 - **Not done, and could change the ranking:** the tuned GRU's best epoch was 38 of 40, so it was still improving slowly. A longer limit might close part of the 0.3-point gap; it wasn't tried, to keep the notebook near half an hour.
 - **Weak spot, still open:** under 10 Mbps at T = 1 s every learned model is worse than baseline A (46.0%): GRU 49.1%, MLP 55.2%, XGBoost 55.6%.
 
-## 2026-12-22: Served model exported and scored on the test split (plan line 9)
+## 2026-12-22: Served model exported; every model scored on the test split (plan line 9)
 
-- **Final numbers** (MdRE at T = 1 / 2 / 3 s, from `web/results.json`), scored once the model was fixed; nothing was chosen from them:
+- **Final numbers** (MdRE at T = 1 / 2 / 3 s, from `web/results.json`), scored with every setting already fixed; nothing was chosen from them:
 
-  | Set | XGBoost (served) | Baseline A |
-  |---|---|---|
-  | Validation | 20.8% / 12.5% / 9.7% | 36.7% / 19.7% / 13.6% |
-  | Test (Nov 16–22) | 21.0% / 12.8% / 10.0% | 36.9% / 20.0% / 13.7% |
-  | ASN hold-out | 15.3% / 9.3% / 7.3% | 28.5% / 14.6% / 10.0% |
-  | ASN hold-out without AS7922 | 18.4% / 11.3% / 8.6% | 30.6% / 16.5% / 11.4% |
+  | Model | Validation | Test (Nov 16–22) | ASN hold-out | Hold-out without AS7922 |
+  |---|---|---|---|---|
+  | **XGBoost (served)** | 20.8% / 12.5% / 9.7% | **21.0% / 12.8% / 10.0%** | 15.3% / 9.3% / 7.3% | 18.4% / 11.3% / 8.6% |
+  | GRU | 21.1% / 12.2% / 9.7% | 21.2% / 12.4% / 9.7% | 15.1% / 9.1% / 7.9% | 18.6% / 10.8% / 8.9% |
+  | MLP | 21.2% / 13.3% / 10.5% | 21.5% / 13.4% / 10.8% | 15.9% / 9.7% / 8.0% | 19.1% / 12.1% / 9.5% |
+  | Ridge | 29.5% / 20.8% / 17.8% | 29.7% / 20.9% / 17.9% | 23.3% / 17.0% / 15.5% | 26.2% / 19.2% / 17.1% |
+  | Baseline A | 36.7% / 19.7% / 13.6% | 36.9% / 20.0% / 13.7% | 28.5% / 14.6% / 10.0% | 30.6% / 16.5% / 11.4% |
+  | Baseline B | 41.7% / 38.4% / 37.9% | 42.4% / 38.8% / 38.2% | 33.5% / 32.3% / 32.7% | 37.5% / 34.9% / 34.9% |
 
-- **The hold-out is easier, not a sign of better generalization:** baseline A is also better there than on the test split. Compare the model with the baseline on the same set.
+- **XGBoost stays the served model.** It was chosen on validation, and it also has the lowest test-split error at T = 1 s. The GRU is slightly better on some of these sets (12.4% vs 12.8% on test at T = 2 s), but changing the choice because of that would turn the test split into a second validation set.
+- **The hold-out is easier, not a sign of better generalization:** the baselines are also better there than on the test split. Compare models within one set.
+- **Weak spot confirmed on test:** under 10 Mbps the served model is worse than baseline A at T = 1 s (51.7% vs 44.8%) and about level at 2 and 3 s (33.5% vs 32.7%, 26.3% vs 25.5%). In every other bucket it beats baseline A at T = 1 s (23.8% vs 42.1% at 10–100 Mbps).
+- **Bytes sent by T** on the test split, median per test: 6.0% / 16.2% / 26.5% of the full test; as a share of all bytes: 8.3% / 21.0% / 31.8%. Counted at the last snapshot at or before T, over the tests kept at that T, so it slightly understates what a real stop at T would send.
 - **Trained on the training split only,** not refitted on train + validation: early stopping needs validation, and `expected_error` is only honest if the model hasn't trained on it.
 - **Scored through ONNX Runtime,** so the numbers describe the deployed file. It differs from XGBoost by at most 8.1e-6 in `log(Mbps)` over all 72,905 validation rows (limit 1e-4).
-- **Pinning:** the tests retrain on the committed data and allow 0.5 points on validation MdRE; scoring the committed ONNX file again must agree to 0.01 points. The numbers were made on Linux aarch64, where two runs on different thread counts gave identical files.
+- **Pinning:** the tests retrain XGBoost on the committed data and allow 0.5 points on validation MdRE; scoring the committed ONNX file again must agree to 0.01 points. Ridge, the MLP and the GRU (seed 42) aren't retrained in tests; their committed validation MdRE must be within 0.1 points of the notebook's rounded numbers.
 - **`expected_error` is keyed by T,** because the API reports the error at the T each request uses (decision of Dec 17).
+- **`model_version` ends in a hash of `model.onnx`,** not a commit: PRs are squash-merged, so a branch commit wouldn't be on `main`.

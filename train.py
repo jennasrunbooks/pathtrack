@@ -1,6 +1,7 @@
 """Train PathTrack's served model and export it (spec §5.2, plan line 9).
 
     uv run python train.py              # or: make train
+    uv run python train.py --all-models # or: make train-all; adds ridge, MLP, GRU
     uv run python train.py --out /tmp/x # write somewhere else, e.g. to compare runs
 
 The model is the validation winner from ``notebook.ipynb`` (docs/decisions.md,
@@ -13,7 +14,9 @@ predicting ``log(Mbps)``. Steps:
 3. Export to ONNX and check ONNX Runtime against XGBoost on every validation row.
 4. Score the served model and both baselines on validation, the test split and the
    ASN hold-out. This is the only place a trained model is scored on the last two;
-   nothing is chosen from them.
+   nothing is chosen from them. ``--all-models`` also trains and scores ridge, the
+   MLP and the GRU with their tuned settings; a default run keeps the scores they
+   already have in ``web/results.json``.
 5. Write ``models/model.onnx``, ``models/feature_spec.json`` and
    ``web/results.json``. Nothing is written if an earlier step fails.
 
@@ -23,11 +26,12 @@ Features, splits and metrics all come from the ``pathtrack`` package.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import platform
-import subprocess
 import time
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,9 +41,11 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 import pandas as pd
+import torch
 import xgboost as xgb
 from onnxmltools import convert_xgboost
 from onnxmltools.convert.common.data_types import FloatTensorType
+from sklearn.linear_model import Ridge
 
 from pathtrack import data, evaluation, features, models
 
@@ -66,10 +72,18 @@ SERVED = "served"  # the served model's key in results.json
 INPUT_NAME, OUTPUT_NAME = "x", "log_mbps"
 PARITY_TOLERANCE = 1e-4  # max |ONNX − XGBoost|, in log(Mbps)
 
-# What the model depends on: uncommitted changes here mark model_version "-dirty".
-SOURCE_PATHS = ("train.py", "src", "data", "pyproject.toml", "uv.lock")
+# The other models' tuned settings (docs/decisions.md, Dec 17), for --all-models.
+# The networks use 2 threads, as in the notebook, so results match it.
+RIDGE_ALPHA = 1_000.0
+NN_THREADS = 2
+NN_CONFIGS = {
+    "mlp": models.NNConfig("mlp", size=64, lr=1e-2, huber_delta=0.1),
+    "gru": models.NNConfig("gru", size=32, lr=1e-3, huber_delta=0.1),
+}
 
 Tables = dict[float, data.FeatureTable]  # T (s) → the kept rows of one split
+Predictor = Callable[[data.FeatureTable], np.ndarray]  # → log(Mbps) per kept row
+Reports = dict[str, dict[str, list[dict[str, Any]]]]  # set → model → row per T
 
 
 @dataclass(frozen=True)
@@ -169,33 +183,190 @@ def parity_gap(trained: Trained, session: ort.InferenceSession, X: np.ndarray) -
     return float(np.max(np.abs(predict_onnx(session, X) - trained.model.predict(X))))
 
 
+# --- The other models (--all-models) ------------------------------------------------
+
+
+def nn_inputs(
+    tables: list[data.FeatureTable], spec: Mapping[str, Any]
+) -> models.NNData:
+    """:class:`models.NNData` for the rows of the given tables, stacked in order."""
+    names = list(spec["aggregate_features"])
+    static = [i for i, n in enumerate(names) if n == "T" or n.startswith("country_")]
+    encoded = [
+        features.encode(row, country, spec)
+        for table in tables
+        for row, country in zip(table.rows, table.countries, strict=True)
+    ]
+    seq, lengths = models.pad_sequences([s for s, _ in encoded])
+    agg = np.asarray([a for _, a in encoded], dtype=np.float32)
+    y = np.concatenate([np.log(table.y_mbps) for table in tables])
+    return models.NNData(
+        y=y.astype(np.float32),
+        agg=agg,
+        seq=seq,
+        lengths=lengths,
+        static=agg[:, static].copy(),
+    )
+
+
+def validation_key(validation: Tables) -> Callable[[np.ndarray], tuple[float, float]]:
+    """The networks' early-stopping rule: MdRE at T = 1 s, then at T = 2 s.
+
+    The returned function takes stacked validation predictions in log(Mbps).
+    """
+    ends = np.cumsum([len(validation[T].rows) for T in features.T_VALUES])
+
+    def key(pred_log: np.ndarray) -> tuple[float, float]:
+        at_1, at_2, _ = np.split(np.exp(pred_log), ends[:-1])
+        return (
+            evaluation.metrics(validation[1.0].y_mbps, at_1).mdre,
+            evaluation.metrics(validation[2.0].y_mbps, at_2).mdre,
+        )
+
+    return key
+
+
+def fit_other_models(
+    train: Tables, validation: Tables, spec: Mapping[str, Any]
+) -> tuple[dict[str, Predictor], dict[str, dict[str, Any]]]:
+    """Train ridge, the MLP and the GRU with their tuned settings (seed 42).
+
+    Returns their predictors and, for ``results.json``, each model's settings.
+    They are trained for the results table only; none of them is served.
+    """
+    X, y = stacked(train, spec)
+    ridge = Ridge(alpha=RIDGE_ALPHA).fit(X.astype(np.float64), y)
+    predictors: dict[str, Predictor] = {
+        "ridge": lambda table: ridge.predict(design(table, spec).astype(np.float64))
+    }
+    info: dict[str, dict[str, Any]] = {"ridge": {"params": {"alpha": RIDGE_ALPHA}}}
+
+    torch.set_num_threads(NN_THREADS)
+    nn_train = nn_inputs([train[T] for T in features.T_VALUES], spec)
+    nn_val = nn_inputs([validation[T] for T in features.T_VALUES], spec)
+    key = validation_key(validation)
+    for name, cfg in NN_CONFIGS.items():
+        result = models.fit(cfg, nn_train, nn_val, key, seed=SEED)
+        predictors[name] = _nn_predictor(result.model, spec)
+        info[name] = {
+            "params": asdict(cfg) | {"seed": SEED},
+            "best_epoch": result.best_epoch,
+        }
+    return predictors, info
+
+
+def _nn_predictor(network: torch.nn.Module, spec: Mapping[str, Any]) -> Predictor:
+    return lambda table: models.predict(network, nn_inputs([table], spec))
+
+
+def keep_other_models(
+    previous: Mapping[str, Any], reports: Reports
+) -> dict[str, dict[str, Any]]:
+    """Copy the other models' scores from ``previous`` results into ``reports``.
+
+    Lets a default run refresh the served model without losing them. Returns their
+    settings. Raises ``RuntimeError`` if baseline A has changed since, because then
+    the data or features did too, and the old scores would no longer be comparable.
+    """
+    info = previous.get("other_models", {})
+    for set_name, by_model in reports.items() if info else ():
+        old = previous["sets"][set_name]
+        for before, now in zip(old["baseline_a"], by_model["baseline_a"], strict=True):
+            if before["n"] != now["n"] or abs(before["mdre"] - now["mdre"]) > 1e-5:
+                raise RuntimeError(
+                    f"{set_name}: the data or features changed since ridge, the MLP "
+                    "and the GRU were scored. Run train.py --all-models."
+                )
+        by_model.update({name: old[name] for name in info})
+    return dict(info)
+
+
 # --- Scoring ------------------------------------------------------------------------
 
 
-def score(
-    tables: Tables, session: ort.InferenceSession, spec: Mapping[str, Any]
-) -> dict[str, list[dict[str, Any]]]:
-    """``evaluation.report_by_t`` rows for one set: served model and baselines.
+def served_predictor(
+    session: ort.InferenceSession, spec: Mapping[str, Any]
+) -> Predictor:
+    """The served model, run through ONNX Runtime.
 
-    The served model is scored through ONNX Runtime, so the numbers describe the
-    file that is deployed.
+    Scoring uses this, so the numbers describe the file that is deployed.
     """
-    preds: dict[str, dict[float, np.ndarray]] = {
-        SERVED: {},
-        "baseline_a": {},
-        "baseline_b": {},
-    }
-    for T, table in tables.items():
-        aggregates = np.array([row.aggregate for row in table.rows])
-        preds[SERVED][T] = np.exp(predict_onnx(session, design(table, spec)))
-        preds["baseline_a"][T] = models.baseline_a(aggregates)
-        preds["baseline_b"][T] = models.baseline_b(aggregates)
+    return lambda table: predict_onnx(session, design(table, spec))
+
+
+def _aggregates(table: data.FeatureTable) -> np.ndarray:
+    return np.array([row.aggregate for row in table.rows])
+
+
+BASELINES: dict[str, Predictor] = {
+    "baseline_a": lambda table: np.log(models.baseline_a(_aggregates(table))),
+    "baseline_b": lambda table: np.log(models.baseline_b(_aggregates(table))),
+}
+
+
+def score(
+    tables: Tables, predictors: Mapping[str, Predictor]
+) -> dict[str, list[dict[str, Any]]]:
+    """``evaluation.report_by_t`` rows of one set, for each model."""
     return {
         name: evaluation.report_by_t(
-            {T: (tables[T].y_mbps, by_t[T], tables[T].exclusions) for T in tables}
+            {
+                T: (table.y_mbps, np.exp(predict(table)), table.exclusions)
+                for T, table in tables.items()
+            }
         )
-        for name, by_t in preds.items()
+        for name, predict in predictors.items()
     }
+
+
+def breakdowns(
+    tables: Tables, predictors: Mapping[str, Predictor], countries: list[str]
+) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """Error by final-throughput bucket and by country, per model and T."""
+    out: dict[str, dict[str, list[dict[str, Any]]]] = {
+        "by_throughput_mbps": {name: [] for name in predictors},
+        "by_country": {name: [] for name in predictors},
+    }
+    for T, table in tables.items():
+        groupings = {
+            "by_throughput_mbps": (
+                evaluation.throughput_buckets(table.y_mbps),
+                list(evaluation.THROUGHPUT_BUCKETS),
+            ),
+            "by_country": (table.countries, countries),
+        }
+        for name, predict in predictors.items():
+            pred = np.exp(predict(table))
+            for kind, (group_of, groups) in groupings.items():
+                out[kind][name] += [
+                    {"T": T, **row}
+                    for row in evaluation.report_by_group(
+                        table.y_mbps, pred, group_of, groups
+                    )
+                ]
+    return out
+
+
+def top_countries(tests: pd.DataFrame, n: int = 10) -> list[str]:
+    """The ``n`` countries with the most tests; ties broken by code."""
+    counts = Counter(c for c in data.countries_of(tests) if c)
+    return sorted(counts, key=lambda c: (-counts[c], c))[:n]
+
+
+def bytes_by_t(
+    tables: Tables,
+    tests: pd.DataFrame,
+    snaps_by_id: Mapping[str, features.Snapshots],
+) -> list[dict[str, Any]]:
+    """Share of the full test's bytes sent by each T, over the tests kept at T."""
+    return [
+        {
+            "T": T,
+            "n": len(table.ids),
+            **evaluation.bytes_share(*data.bytes_sent(table, tests, snaps_by_id)),
+        }
+        for T, table in tables.items()
+    ]
 
 
 def expected_error(validation: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -212,26 +383,14 @@ def expected_error(validation: list[dict[str, Any]]) -> dict[str, dict[str, Any]
 # --- Outputs ------------------------------------------------------------------------
 
 
-def _git(*args: str) -> str | None:
-    """Output of a git command in the repo, or ``None`` if git can't answer."""
-    try:
-        out = subprocess.run(
-            ["git", *args], cwd=ROOT, capture_output=True, text=True, check=True
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return out.stdout.strip()
+def model_version(now: datetime, onnx_bytes: bytes) -> str:
+    """Training date, model and content hash, e.g. ``2026.12.24-xgb-a41c09``.
 
-
-def model_version(now: datetime) -> str:
-    """Date, model and short commit, e.g. ``2026.12.24-xgb-a41c09`` (spec §6).
-
-    Ends in ``-dirty`` if the code or data had uncommitted changes, and has
-    ``nogit`` for the commit outside a git clone.
+    The hash is the first 6 characters of the SHA-256 of ``models/model.onnx``, so
+    anyone can check which file a version names (``sha256sum models/model.onnx``).
     """
-    sha = _git("rev-parse", "HEAD")
-    version = f"{now:%Y.%m.%d}-{MODEL_NAME}-{sha[:6] if sha else 'nogit'}"
-    return f"{version}-dirty" if _git("status", "-s", "--", *SOURCE_PATHS) else version
+    digest = hashlib.sha256(onnx_bytes).hexdigest()
+    return f"{now:%Y.%m.%d}-{MODEL_NAME}-{digest[:6]}"
 
 
 def _rounded(value: Any) -> Any:
@@ -264,6 +423,15 @@ def write_outputs(
     return list(contents)
 
 
+def read_previous(out: Path) -> dict[str, Any]:
+    """The results to keep other models' scores from: ``out``'s, else the repo's."""
+    for root in (out, ROOT):
+        path = root / "web" / "results.json"
+        if path.is_file():
+            return json.loads(path.read_text())
+    return {}
+
+
 def print_results(sets: Mapping[str, Mapping[str, list[dict[str, Any]]]]) -> None:
     """The results table: MdRE per T for every set and model."""
     heads = "".join(f"{f'T={T:g}s':>8}" for T in features.T_VALUES)
@@ -282,35 +450,50 @@ def main() -> None:
         default=ROOT,
         help="directory for models/ and web/ (default: the repo root)",
     )
+    parser.add_argument(
+        "--all-models",
+        action="store_true",
+        help="also train and score ridge, the MLP and the GRU (about 8 minutes); "
+        "without it their scores are kept from the existing results.json",
+    )
     args = parser.parse_args()
     start = time.perf_counter()
 
     def log(message: str) -> None:
         print(f"[{time.perf_counter() - start:5.1f} s] {message}", flush=True)
 
-    now = datetime.now(UTC)
-    version = model_version(now)
-    log(f"training {version}")
     sets = evaluation.split(data.load_tests())
     snaps_by_id = data.snapshots_by_test(data.load_snapshots())
-
     train_tables = tables_by_t(sets["train"], snaps_by_id)
     val_tables = tables_by_t(sets["validation"], snaps_by_id)
     log("built train and validation features")
     trained = fit(sets["train"], train_tables, val_tables)
+    spec = trained.spec
     log(f"trained XGBoost: {trained.n_trees} trees")
 
     onnx_bytes = export_onnx(trained)
     session = ort.InferenceSession(onnx_bytes, providers=["CPUExecutionProvider"])
-    gap = parity_gap(trained, session, stacked(val_tables, trained.spec)[0])
+    gap = parity_gap(trained, session, stacked(val_tables, spec)[0])
     if gap > PARITY_TOLERANCE:
         raise RuntimeError(f"ONNX differs from XGBoost by {gap:.2g} in log(Mbps)")
-    log(f"exported ONNX: at most {gap:.1e} from XGBoost in log(Mbps)")
+    version = model_version(datetime.now(UTC), onnx_bytes)
+    log(f"exported {version}: at most {gap:.1e} from XGBoost in log(Mbps)")
 
-    reports = {"validation": score(val_tables, session, trained.spec)}
-    for name in ("test", "asn_holdout", "asn_holdout_ex_largest"):
-        tables = tables_by_t(sets[name], snaps_by_id)
-        reports[name] = score(tables, session, trained.spec)
+    predictors = {SERVED: served_predictor(session, spec), **BASELINES}
+    other_info: dict[str, dict[str, Any]] = {}
+    if args.all_models:
+        others, other_info = fit_other_models(train_tables, val_tables, spec)
+        predictors |= others
+        log("trained ridge, the MLP and the GRU")
+
+    # Every model is fixed from here on; nothing below feeds back into a choice.
+    tables = {"validation": val_tables} | {
+        name: tables_by_t(sets[name], snaps_by_id)
+        for name in ("test", "asn_holdout", "asn_holdout_ex_largest")
+    }
+    reports = {name: score(t, predictors) for name, t in tables.items()}
+    if not args.all_models:
+        other_info = keep_other_models(read_previous(args.out), reports)
     log("scored validation, test and the ASN hold-out")
 
     results = {
@@ -320,8 +503,9 @@ def main() -> None:
             "name": "XGBoost",
             "params": XGB_PARAMS,
             "n_trees": trained.n_trees,
-            "n_train_rows": trained.spec["n_train_rows"],
+            "n_train_rows": spec["n_train_rows"],
         },
+        "other_models": other_info,
         "trained_on": {
             "platform": f"{platform.system()} {platform.machine()}",
             "python": platform.python_version(),
@@ -329,8 +513,16 @@ def main() -> None:
         },
         "asn_holdout": asdict(evaluation.holdout_summary(sets["asn_holdout"])),
         "sets": reports,
+        "test_breakdowns": breakdowns(
+            tables["test"],
+            {name: predictors[name] for name in (SERVED, "baseline_a")},
+            top_countries(sets["test"]),
+        ),
+        "bytes_sent": {
+            name: bytes_by_t(t, sets[name], snaps_by_id) for name, t in tables.items()
+        },
     }
-    paths = write_outputs(args.out, onnx_bytes, trained.spec, results)
+    paths = write_outputs(args.out, onnx_bytes, spec, results)
     print_results(reports)
     print()
     log("wrote " + ", ".join(str(p) for p in paths))

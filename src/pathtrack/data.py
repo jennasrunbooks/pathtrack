@@ -40,6 +40,7 @@ from pathtrack.features import (
     Excluded,
     Features,
     Snapshots,
+    cut_at,
     features_at,
 )
 
@@ -345,6 +346,23 @@ def features_table(
         table.countries.append(_country(country))
         table.y_mbps.append(float(y))
     return table
+
+
+def bytes_sent(
+    table: FeatureTable, tests: pd.DataFrame, snaps_by_id: Mapping[str, Snapshots]
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(bytes by T, final bytes)`` for each test kept in ``table``, aligned.
+
+    ``tests`` is the split ``table`` was built from. Bytes by T are the
+    ``bytes_acked`` of the last snapshot at or before T, so up to one snapshot gap
+    of traffic just before T isn't counted. For reporting only, never a feature.
+    """
+    by_t = [
+        float(cut_at(snaps_by_id[test_id], table.T)["bytes_acked"][-1])
+        for test_id in table.ids
+    ]
+    final = tests.set_index("id")["final_bytes_acked"].loc[table.ids]
+    return np.asarray(by_t), final.to_numpy(dtype=np.float64)
 
 
 def _country(value: object) -> str | None:

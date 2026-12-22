@@ -39,6 +39,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `snapshots_from_ndt7(measurements)` | list of ndt7 server measurements (`TCPInfo`, `BBRInfo` blocks; µs, bytes/s) | `Snapshots`, identical to the Parquet path (parity test) |
 | `ended_by(tests, T)` | tests DataFrame, T in s | bool array: the test was over at T (final time ≤ T), so it's excluded at T |
 | `features_table(tests, snaps_by_id, T)` | tests of one split, `dict[id, Snapshots]`, T in s | `FeatureTable`: kept `ids`, `rows` (`Features`), `countries`, `y_mbps`, and the counts `n_total`, `n_test_over`, `n_too_few` (`.exclusions` for `report_by_t`) |
+| `bytes_sent(table, tests, snaps_by_id)` | a `FeatureTable`, its split's tests, snapshots | `(bytes acknowledged at the last snapshot ≤ T, final bytes)` per kept test. For reporting only |
 | `countries_of(tests)` | tests DataFrame | one country code (or `None`) per test, for `fit_feature_spec` |
 
 **`pathtrack.features`** (NumPy and the standard library only; a test checks the imports)
@@ -78,6 +79,9 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `without_largest_asn(held_out)` | hold-out DataFrame | the hold-out without its largest ASN's tests (spec §5.3, decision of Dec 15); null-ASN tests kept |
 | `metrics(y_true_mbps, y_pred_mbps)` | arrays in Mbps (> 0) | `Metrics`: `n`, `mdre`, `p90_re`, `within_15` (fractions), `mae_log` |
 | `report_by_t(per_t)` | `{T: (y_true_mbps, y_pred_mbps, ExclusionCounts)}` | one dict per T: the metrics plus `n_test_over`, `n_too_few` and their shares |
+| `throughput_buckets(y_true_mbps)` | final Mbps | each test's `THROUGHPUT_BUCKETS` label: `<10`, `10-100`, `100-500`, `>500` |
+| `report_by_group(y_true_mbps, y_pred_mbps, group_of, groups)` | arrays in Mbps, each test's group, the groups to report | one dict per group with tests: `group` plus the metrics |
+| `bytes_share(bytes_at_t, final_bytes)` | bytes per test | `median_share` (median of each test's share) and `share_of_total` (all bytes by T / all final bytes) |
 
 ## Artifacts
 
@@ -88,7 +92,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `models/feature_spec.json` | `train.py` | `predict.py` (feature order, standardization statistics) |
 | `web/results.json` | `train.py` | `predict.py` (`expected_error`, `model_version`), `web/index.html` |
 
-`train.py` (`make train`, under a minute on CPU) writes the three model artifacts together, and nothing if a step fails. `tests/test_train.py` retrains the model and checks that the committed files agree with each other.
+`train.py` (`make train`, under a minute on CPU) writes the three model artifacts together, and nothing if a step fails. `make train-all` (`--all-models`, about 8 minutes) also trains and scores ridge, the MLP and the GRU for the results table. A default run keeps the scores those models already have, and stops with an error if baseline A's scores show that the data or features changed since. `tests/test_train.py` retrains the model and checks that the committed files agree with each other.
 
 **`models/model.onnx`**: the served XGBoost, one `TreeEnsembleRegressor` node.
 
@@ -109,12 +113,15 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 
 | Key | Content |
 |---|---|
-| `model_version` | `<UTC date>-xgb-<commit>`: the commit `train.py` ran from. `-dirty` is added if the code or data had uncommitted changes; a test rejects that in a committed file |
+| `model_version` | `<UTC training date>-xgb-<hash>`: the first 6 characters of the SHA-256 of `models/model.onnx`. A test recomputes it from the committed file |
 | `expected_error` | keyed by T (`"1"`, `"2"`, `"3"`): `{"median_rel", "source"}`, the served model's validation MdRE. `predict.py` picks the entry for the request's T (plan line 10) |
 | `model` | name, hyperparameters, `n_trees` kept by early stopping, `n_train_rows` |
-| `trained_on` | platform, Python and XGBoost versions |
+| `other_models` | `ridge`, `mlp`, `gru`: their settings, and the networks' best epoch |
+| `trained_on` | platform, Python and XGBoost versions of the last run, for the served model |
 | `asn_holdout` | `HoldoutSummary`: tests, ASNs, the largest ASN and its share |
-| `sets` | `validation`, `test`, `asn_holdout`, `asn_holdout_ex_largest` → `served`, `baseline_a`, `baseline_b` → the rows of `evaluation.report_by_t`, one per T |
+| `sets` | `validation`, `test`, `asn_holdout`, `asn_holdout_ex_largest` → `served`, `baseline_a`, `baseline_b`, `ridge`, `mlp`, `gru` → the rows of `evaluation.report_by_t`, one per T |
+| `test_breakdowns` | test split only: `by_throughput_mbps` and `by_country` (the 10 countries with the most test-split tests) → `served`, `baseline_a` → one row per T and `group` |
+| `bytes_sent` | per set, one row per T: `median_share` and `share_of_total` of the full test's bytes, over the `n` tests kept at T |
 
 ## Serving
 
