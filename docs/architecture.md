@@ -18,7 +18,7 @@ All shared code lives in `src/pathtrack/`, installed as an editable package by `
 |---|---|---|
 | `data.py` | loading Parquet, unit conversion (to s, ms, Mbps), filters, the ndt7 JSON loader, per-T exclusions (`features_table` calls `features.features_at` and counts tests already over or with too few snapshots) | feature formulas, splits, metrics |
 | `features.py` | the only feature code: cut at T, snapshot sequences (GRU), aggregates (XGBoost, MLP). NumPy only, so serving can import it | pandas, model code |
-| `evaluation.py` | the only split and metric code: time split, ASN hold-out, median relative error by T | random splits |
+| `evaluation.py` | the only split and metric code: time split, ASN hold-out, date folds for cross-fitting, median relative error by T, early-stop metrics | random splits |
 | `models.py` | baselines, MLP and GRU definitions | training loops for serving |
 | `extract.py` | `make extract`: dry run, byte cap, per-day pull | runs in CI or in the devcontainer |
 | `checksums.py` | `make data`: writes and verifies `data/SHA256SUMS`. Standard library only, so it runs without the `train` group | reads Parquet contents |
@@ -79,6 +79,8 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `without_largest_asn(held_out)` | hold-out DataFrame | the hold-out without its largest ASN's tests (spec §5.3, decision of Dec 15); null-ASN tests kept |
 | `metrics(y_true_mbps, y_pred_mbps)` | arrays in Mbps (> 0) | `Metrics`: `n`, `mdre`, `p90_re`, `within_15` (fractions), `mae_log` |
 | `report_by_t(per_t)` | `{T: (y_true_mbps, y_pred_mbps, ExclusionCounts)}` | one dict per T: the metrics plus `n_test_over`, `n_too_few` and their shares |
+| `date_folds(dates, n_folds)` | one `datetime.date` per row | fold number per row, for cross-fitting on train: blocks of consecutive dates, so a date never spans two folds |
+| `early_stop_metrics(p_within, rel_err, bytes_at_t, final_bytes, threshold)` | `(n_tests, n_T)` arrays, NaN where excluded at T; bytes per full test | `EarlyStopMetrics` for stopping at the first T with `p_within >= threshold`: share stopped, bytes saved (pooled and mean per test), share of stopped tests with error > 15%, median relative error |
 | `throughput_buckets(y_true_mbps)` | final Mbps | each test's `THROUGHPUT_BUCKETS` label: `<10`, `10-100`, `100-500`, `>500` |
 | `report_by_group(y_true_mbps, y_pred_mbps, group_of, groups)` | arrays in Mbps, each test's group, the groups to report | one dict per group with tests: `group` plus the metrics |
 | `bytes_share(bytes_at_t, final_bytes)` | bytes per test | `median_share` (median of each test's share) and `share_of_total` (all bytes by T / all final bytes) |

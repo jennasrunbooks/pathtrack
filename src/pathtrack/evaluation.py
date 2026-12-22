@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -267,6 +267,84 @@ def report_by_t(
             }
         )
     return rows
+
+
+def date_folds(dates: Iterable[date], n_folds: int) -> npt.NDArray[np.int64]:
+    """Fold number (0 to ``n_folds`` - 1) of each row, for cross-fitting on train.
+
+    Each fold is a block of consecutive dates, so rows that share a date (and
+    all the cuts T of one test) always share a fold. Not random (spec §5.3).
+    Raises ``ValueError`` if there are fewer distinct dates than folds.
+    """
+    dates = list(dates)
+    distinct = sorted(set(dates))
+    if not 2 <= n_folds <= len(distinct):
+        raise ValueError(f"{n_folds} folds for {len(distinct)} distinct dates")
+    blocks = np.array_split(np.arange(len(distinct)), n_folds)
+    fold_of = {distinct[i]: k for k, block in enumerate(blocks) for i in block}
+    return np.array([fold_of[d] for d in dates], dtype=np.int64)
+
+
+@dataclass(frozen=True)
+class EarlyStopMetrics:
+    """One early-stop threshold on one set. Shares and errors are fractions."""
+
+    threshold: float
+    n: int  # all tests of the set
+    stopped: float  # share of tests stopped early
+    bytes_saved: float  # 1 - total bytes sent / total bytes of the full tests
+    bytes_saved_mean: float  # mean over tests of 1 - bytes sent / full bytes
+    over_15: float  # share of *stopped* tests with error > 15%; NaN if none
+    mdre: float  # median relative error, a test that ran to the end counting as 0
+    mdre_stopped: float  # median relative error of the stopped tests; NaN if none
+
+
+def early_stop_metrics(
+    p_within: npt.ArrayLike,
+    rel_err: npt.ArrayLike,
+    bytes_at_t: npt.ArrayLike,
+    final_bytes: npt.ArrayLike,
+    threshold: float,
+) -> EarlyStopMetrics:
+    """Bytes saved against error when tests stop at the first confident T.
+
+    ``p_within``, ``rel_err`` and ``bytes_at_t`` have one row per test and one
+    column per T, in increasing T: the predicted probability that the error is
+    within ±15%, the relative error (fraction), and the bytes acknowledged at
+    the last snapshot at or before T. All three are NaN where the test is
+    excluded at T, and it can't stop there. ``final_bytes`` holds each full
+    test's bytes.
+
+    A test stops at the first T with ``p_within >= threshold``. A test that
+    never stops runs to the end: error 0, no bytes saved.
+    """
+    p = np.asarray(p_within, dtype=np.float64)
+    err = np.asarray(rel_err, dtype=np.float64)
+    sent_at = np.asarray(bytes_at_t, dtype=np.float64)
+    full = np.asarray(final_bytes, dtype=np.float64)
+    if p.ndim != 2 or not p.shape == err.shape == sent_at.shape:
+        raise ValueError(f"shape mismatch: {p.shape}, {err.shape}, {sent_at.shape}")
+    if full.shape != (p.shape[0],) or full.size == 0:
+        raise ValueError(f"{full.shape} final_bytes for {p.shape[0]} tests")
+    stop_at = p >= threshold  # False where NaN
+    if not (np.isfinite(err[stop_at]).all() and np.isfinite(sent_at[stop_at]).all()):
+        raise ValueError("a test stops at a T with no error or byte count")
+
+    stops = stop_at.any(axis=1)
+    first = stop_at.argmax(axis=1)
+    rows = np.arange(len(full))
+    error = np.where(stops, err[rows, first], 0.0)
+    sent = np.where(stops, sent_at[rows, first], full)
+    return EarlyStopMetrics(
+        threshold=float(threshold),
+        n=len(full),
+        stopped=float(stops.mean()),
+        bytes_saved=float(1 - sent.sum() / full.sum()),
+        bytes_saved_mean=float(np.mean(1 - sent / full)),
+        over_15=float(np.mean(error[stops] > WITHIN)) if stops.any() else math.nan,
+        mdre=float(np.median(error)),
+        mdre_stopped=float(np.median(error[stops])) if stops.any() else math.nan,
+    )
 
 
 def throughput_buckets(y_true_mbps: npt.ArrayLike) -> list[str]:
