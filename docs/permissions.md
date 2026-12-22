@@ -74,9 +74,9 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 
 ## Runtime
 
-**(pending, plan lines 10–11)**
-
 - **Image:** one container image runs FastAPI + ONNX Runtime with the runtime dependency group only (no torch, xgboost, scikit-learn, pandas or mlflow).
+- **User:** the container runs as a non-root user (10001). The app's files belong to root, so it can't change them.
+- **Build context:** `.dockerignore` is an allowlist, so `.git`, `data/` and local environment files never reach the image build.
 - **Port:** listens on `$PORT` (default 8080).
 - **Secrets:** none; the service holds no user data.
 - **Endpoints:** all public and unauthenticated (`/predict`, `/predict/example/{name}`, `/`, `/healthz`, `/metrics`, `/docs`).

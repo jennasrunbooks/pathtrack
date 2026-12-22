@@ -150,7 +150,9 @@ One container image serves all three targets.
 
 - **AWS Lambda (Must):** the image with the Lambda Web Adapter, in `us-east-1`, behind a Function URL (auth `NONE`, reserved concurrency 5). **CloudFront + ACM (Should)** serves it at `pathtrack.jennasrunbooks.com`. _TBD (plan line 12)._
 - **kind + HPA (Should):** the Helm chart `helm/charts/pathtrack`, with metrics-server and kube-prometheus-stack, installed by `make deploy-kind`. _TBD (plan line 13)._
-- **Local Docker:** `make docker-build docker-run`. _TBD (plan line 11)._
+- **Local Docker:** `make docker-build docker-run`, then http://localhost:8080. `make docker-check` prints the image's size and packages.
+
+**The image** (`Dockerfile`): a builder stage installs the runtime dependency group with uv; the final stage gets that environment, `predict.py`, `models/`, `web/` and `examples/`. Base images are pinned by digest. It runs `python predict.py` as user 10001 on `$PORT`. The Lambda Web Adapter sits in `/opt/extensions/`, where only Lambda starts it; it waits for `/healthz` before forwarding requests. `make docker-build` passes `--provenance=false`, because Lambda rejects images with BuildKit's default attestations.
 
 ## CI
 

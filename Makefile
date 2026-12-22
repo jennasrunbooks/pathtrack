@@ -15,11 +15,14 @@ EXTRACT_END   := 2026-11-22
 MAX_GB        ?= 60
 PER_DAY       ?= 4000
 
+# Service image tag for the docker-* targets.
+IMAGE ?= pathtrack
+
 # $(call not_yet,<plan line>)
 not_yet = echo "not yet: plan line $(1)" >&2; exit 1
 
 .PHONY: help extract data train train-all serve test lint typecheck \
-	docker-build docker-run ecr-push tf-check helm-lint \
+	docker-build docker-run docker-check ecr-push tf-check helm-lint \
 	kind-up deploy-kind loadtest down
 
 help: ## List targets
@@ -82,16 +85,30 @@ train: ## Train the chosen model, export ONNX, write models/ + web/results.json
 train-all: ## Same, plus ridge, the MLP and the GRU for the results table (about 8 min)
 	uv run --group train python train.py --all-models
 
-# --- Serving and container (stubs) -------------------------------------------
+# --- Serving and container ---------------------------------------------------
 
 serve: ## Run the API locally on port PORT (default 8080)
 	uv run uvicorn predict:app --port $${PORT:-8080}
 
+# --provenance=false: AWS Lambda rejects the image index that BuildKit's default
+# attestations produce.
 docker-build: ## Build the service image (host only)
-	@$(call not_yet,11)
+	docker build --provenance=false --tag $(IMAGE) .
 
-docker-run: ## Run the service image locally (host only)
-	@$(call not_yet,11)
+docker-run: ## Run the image on localhost:PORT, default 8080 (host only)
+	docker run --rm --publish $${PORT:-8080}:8080 $(IMAGE)
+
+# Lists packages with importlib: the environment has no pip, so `pip list` would
+# show the base image's packages instead.
+docker-check: ## Print the image's size and packages; fail on training ones (host only)
+	@set -e; \
+	docker image inspect --format '{{.Architecture}}, {{.Size}} bytes' $(IMAGE); \
+	pkgs="$$(docker run --rm $(IMAGE) python -c \
+		'from importlib.metadata import distributions as d; print(*sorted(p.name + "==" + p.version for p in d()), sep="\n")')"; \
+	echo "$$pkgs"; \
+	if grep -iE '^(torch|xgboost|scikit-learn|pandas|pyarrow|mlflow|onnx)==' <<<"$$pkgs"; then \
+		echo "docker-check: training packages in the image" >&2; exit 1; \
+	fi
 
 ecr-push: ## Push the image to ECR (maintainer only, on the host)
 	@$(call not_yet,12)
