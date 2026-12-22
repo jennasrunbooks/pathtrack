@@ -7,12 +7,13 @@ Endpoints (spec §6):
 - ``GET /``: placeholder page (the results page arrives with plan line 14)
 - ``GET /healthz``, ``GET /metrics`` (Prometheus), ``GET /docs`` (Swagger UI)
 
-The ONNX session is loaded once at startup from ``models/model.onnx``, or from
-``$PATHTRACK_MODEL`` (tests use the stub in ``tests/fixtures/``). Its input is the
-``aggregate`` vector ``train.py`` trained on: ``features_at`` + ``encode`` from
-:mod:`pathtrack.features`, with ``models/feature_spec.json``. ``expected_error``
-and ``model_version`` come from ``web/results.json`` (``$PATHTRACK_RESULTS``) and
-are ``null`` without it.
+Two ONNX sessions are loaded once at startup: the regressor from
+``models/model.onnx``, or from ``$PATHTRACK_MODEL`` (tests use the stub in
+``tests/fixtures/``), and the early-stop classifier from ``models/stop.onnx``. Both
+take the same input row, the ``aggregate`` vector ``train.py`` trained on:
+``features_at`` + ``encode`` from :mod:`pathtrack.features`, with
+``models/feature_spec.json``. ``expected_error`` and ``model_version`` come from
+``web/results.json`` (``$PATHTRACK_RESULTS``) and are ``null`` without it.
 
 **Which T a request uses** (spec §6): the largest T in {1, 2, 3} s at or before the
 latest measurement; measurements after T are ignored. A request whose latest
@@ -61,10 +62,19 @@ log = logging.getLogger("pathtrack.api")
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = ROOT / "models" / "model.onnx"
 FEATURE_SPEC_PATH = ROOT / "models" / "feature_spec.json"
+STOP_MODEL_PATH = ROOT / "models" / "stop.onnx"
 RESULTS_PATH = ROOT / "web" / "results.json"
 EXAMPLES_DIR = ROOT / "examples"
 EXAMPLE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 MAX_MEASUREMENTS = 1_000  # a full 10 s test sends well under 100
+
+# "stop" from this confidence up. Chosen on validation (docs/decisions.md, Dec 21);
+# a test checks it equals train.STOP_THRESHOLDS[0].
+STOP_THRESHOLD = 0.49
+# For bytes_saved_est: a full ndt7 test runs about 10 s, and M-Lab's early exit
+# ends many fast ones at about 250 MB.
+FULL_TEST_S = 10
+EARLY_EXIT_BYTES = 250e6
 
 # ndt7 sends Linux tcp_info / bbr_info counters as unsigned integers. Values above
 # int64 can't be converted (snapshots_from_ndt7 uses int64), so they're rejected.
@@ -256,12 +266,18 @@ class PredictResponse(BaseModel):
         )
     )
     elapsed_s: float = Field(description="Time of the latest server measurement, s.")
-    decision: Literal["stop", "continue"] | None = Field(
-        default=None, description="Early-stop advice; null until that head exists."
+    decision: Literal["stop", "continue"] = Field(
+        description=(
+            f"Early-stop advice: 'stop' if confidence is at least {STOP_THRESHOLD}, "
+            "else 'continue'. At T_s = 3, 'continue' means let the test finish."
+        )
     )
-    confidence: float | None = Field(
-        default=None,
-        description="Confidence in the decision, 0–1; null until that head exists.",
+    confidence: float = Field(
+        description=(
+            "Estimated probability that predicted_mbps is within ±15% of the test's "
+            "final speed, 0–1. It's about the prediction, not the decision: a low "
+            "value means 'continue'."
+        )
     )
     expected_error: ExpectedError | None = Field(
         default=None,
@@ -272,7 +288,12 @@ class PredictResponse(BaseModel):
     )
     bytes_saved_est: int | None = Field(
         default=None,
-        description="Bytes saved by stopping now, bytes; null until it's estimated.",
+        description=(
+            "Rough, low-side estimate of the bytes saved by stopping now, bytes: "
+            "what a 10 s test at predicted_mbps would send, capped at 250 MB, minus "
+            "the latest BytesAcked. Some tests send well over 250 MB, so the total "
+            "over many tests comes out too low. null when the decision is 'continue'."
+        ),
     )
     model_version: str | None = Field(
         default=None, description="From web/results.json; null if it's missing."
@@ -295,7 +316,7 @@ REQUESTS = Counter(
 )
 INFERENCE_SECONDS = Histogram(
     "pathtrack_inference_seconds",
-    "ONNX Runtime inference latency, seconds.",
+    "ONNX Runtime inference latency per prediction (both models), seconds.",
     buckets=(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1.0),
 )
 PREDICTED_MBPS = Histogram(
@@ -303,15 +324,22 @@ PREDICTED_MBPS = Histogram(
     "Predicted mean throughput, Mbps.",
     buckets=(1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000),
 )
+DECISIONS = Counter(
+    "pathtrack_decisions_total",
+    "Early-stop decisions, by value (stop or continue).",
+    ["decision"],
+)
 
 
-# --- Model, results and examples, loaded once at startup --------------------------
+# --- Models, results and examples, loaded once at startup --------------------------
 
 
 @dataclass(frozen=True)
 class Service:
     session: ort.InferenceSession
     input_name: str
+    stop_session: ort.InferenceSession
+    stop_input_name: str
     feature_spec: Mapping[str, Any]
     expected_error: dict[float, ExpectedError]  # by T, s
     model_version: str | None
@@ -322,26 +350,28 @@ def load_model(path: Path) -> ort.InferenceSession:
     """An ONNX Runtime CPU session for ``path``; ``FileNotFoundError`` if absent."""
     if not path.is_file():
         raise FileNotFoundError(
-            f"no model at {path}. Train one (`make train`) or set PATHTRACK_MODEL, "
-            "e.g. PATHTRACK_MODEL=tests/fixtures/stub_model.onnx"
+            f"no model at {path}. `make train` writes models/model.onnx and "
+            "models/stop.onnx; PATHTRACK_MODEL replaces the first, e.g. "
+            "PATHTRACK_MODEL=tests/fixtures/stub_model.onnx"
         )
     return ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
 
 
-def load_feature_spec(path: Path, session: ort.InferenceSession) -> dict[str, Any]:
-    """``models/feature_spec.json``, checked against the model's input width.
+def load_feature_spec(path: Path, *sessions: ort.InferenceSession) -> dict[str, Any]:
+    """``models/feature_spec.json``, checked against each model's input width.
 
     Raises ``ValueError`` if they disagree, so a model and spec from different
     training runs stop startup instead of failing on the first request.
     """
     spec = json.loads(path.read_text())
     n_features = len(spec["aggregate_features"])
-    shape = session.get_inputs()[0].shape
-    if len(shape) != 2 or shape[1] != n_features:
-        raise ValueError(
-            f"the model takes input of shape {shape}, but {path} has "
-            f"{n_features} aggregate features"
-        )
+    for session in sessions:
+        shape = session.get_inputs()[0].shape
+        if len(shape) != 2 or shape[1] != n_features:
+            raise ValueError(
+                f"the model {session.get_modelmeta().graph_name!r} takes input of "
+                f"shape {shape}, but {path} has {n_features} aggregate features"
+            )
     return spec
 
 
@@ -405,11 +435,14 @@ def _env_path(name: str, default: Path) -> Path:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     session = load_model(_env_path("PATHTRACK_MODEL", MODEL_PATH))
+    stop_session = load_model(STOP_MODEL_PATH)
     expected, version = load_results(_env_path("PATHTRACK_RESULTS", RESULTS_PATH))
     app.state.service = Service(
         session=session,
         input_name=session.get_inputs()[0].name,
-        feature_spec=load_feature_spec(FEATURE_SPEC_PATH, session),
+        stop_session=stop_session,
+        stop_input_name=stop_session.get_inputs()[0].name,
+        feature_spec=load_feature_spec(FEATURE_SPEC_PATH, session, stop_session),
         expected_error=expected,
         model_version=version,
         examples=load_examples(_env_path("PATHTRACK_EXAMPLES", EXAMPLES_DIR)),
@@ -424,8 +457,11 @@ class NotPredictable(ValueError):
     """A valid request the model can't answer: too early, or too few snapshots."""
 
 
-def request_features(request: PredictRequest) -> tuple[Features, float]:
-    """``(features at the request's T, latest measurement's time in s)``.
+def request_features(request: PredictRequest) -> tuple[Features, float, int]:
+    """``(features at the request's T, elapsed s, bytes acknowledged)``.
+
+    The last two are the latest measurement's, which can be after T; they're for
+    the response and never model inputs.
 
     T is the largest of ``T_VALUES`` at or before the latest measurement;
     ``features_at`` drops everything after it. Raises :class:`NotPredictable`
@@ -448,7 +484,7 @@ def request_features(request: PredictRequest) -> tuple[Features, float]:
             f"only {features.n_snapshots} server measurement(s) at or before "
             f"T = {T:g} s; a prediction needs at least {MIN_SNAPSHOTS}"
         )
-    return features, elapsed_s
+    return features, elapsed_s, int(snapshots["bytes_acked"][-1])
 
 
 def model_input(
@@ -459,14 +495,30 @@ def model_input(
     return np.asarray([aggregate], dtype=np.float32)
 
 
+def stop_advice(
+    confidence: float, mbps: float, bytes_acked: int
+) -> tuple[Literal["stop", "continue"], int | None]:
+    """``(decision, bytes_saved_est)`` for one prediction.
+
+    ``confidence`` is P(error within ±15%), ``mbps`` the predicted final Mbps and
+    ``bytes_acked`` the bytes acknowledged so far. The bytes are ``None`` for
+    ``"continue"`` and never negative.
+    """
+    if confidence < STOP_THRESHOLD:
+        return "continue", None
+    full_test = min(mbps * 1e6 / 8 * FULL_TEST_S, EARLY_EXIT_BYTES)
+    return "stop", max(round(full_test) - bytes_acked, 0)
+
+
 def predict_one(service: Service, request: PredictRequest) -> PredictResponse:
-    """Run the model on one request; Mbps out, as ``exp`` of its log-Mbps output.
+    """Run both models on one request: Mbps (``exp`` of the log-Mbps output) and
+    the early-stop decision.
 
     A request the model can't answer becomes a 422 in the same format as any
     other validation error.
     """
     try:
-        features, elapsed_s = request_features(request)
+        features, elapsed_s, bytes_acked = request_features(request)
     except NotPredictable as e:
         raise RequestValidationError(
             [
@@ -481,15 +533,26 @@ def predict_one(service: Service, request: PredictRequest) -> PredictResponse:
     x = model_input(features, request.country, service.feature_spec)
     start = time.perf_counter()
     outputs = service.session.run(None, {service.input_name: x})
+    stop_outputs = service.stop_session.run(
+        ["probabilities"], {service.stop_input_name: x}
+    )
     INFERENCE_SECONDS.observe(time.perf_counter() - start)
 
     mbps = math.exp(float(np.asarray(outputs[0]).reshape(-1)[0]))
     PREDICTED_MBPS.observe(mbps)
+    # Column 1 is P(error within ±15%). Not rounded, so a response never shows a
+    # confidence on the other side of the threshold from its decision.
+    confidence = float(np.asarray(stop_outputs[0])[0, 1])
+    decision, bytes_saved = stop_advice(confidence, mbps, bytes_acked)
+    DECISIONS.labels(decision=decision).inc()
     return PredictResponse(
         predicted_mbps=round(mbps, 2),
         T_s=features.T,
         elapsed_s=elapsed_s,
+        decision=decision,
+        confidence=confidence,
         expected_error=service.expected_error.get(features.T),
+        bytes_saved_est=bytes_saved,
         model_version=service.model_version,
     )
 
@@ -506,6 +569,8 @@ app = FastAPI(
         "**When:** the prediction uses the first T seconds, where T is the largest "
         "of 1, 2 and 3 s at or before the latest measurement. Before 1 s, or with "
         "fewer than 2 measurements by T, the answer is a 422.\n\n"
+        "**Stop or continue:** `decision` says whether the prediction is likely "
+        "enough to be within ±15% of the final speed to end the test now.\n\n"
         "**Which fields:** the full `TCP_INFO` an M-Lab ndt7 server sends. That is "
         "more than the example in the ndt7 protocol spec shows: `SndCwnd`, "
         "`TotalRetrans`, `CAState` and `DeliveryRate` are also required. "
@@ -566,13 +631,13 @@ def predict_example(
 
 @app.get("/healthz", response_model=Health, tags=["ops"])
 def healthz(request: Request) -> Health:
-    """Liveness and readiness: the model is loaded."""
+    """Liveness and readiness: the models are loaded."""
     return Health(model_version=_service(request).model_version)
 
 
 @app.get("/metrics", tags=["ops"], response_class=Response)
 def metrics() -> Response:
-    """Prometheus metrics: request count, inference latency, predicted Mbps."""
+    """Prometheus metrics: requests, inference latency, predicted Mbps, decisions."""
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 

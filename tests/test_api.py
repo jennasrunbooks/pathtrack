@@ -1,7 +1,7 @@
 """predict.py: endpoints, the T rule, strict ndt7 validation, examples, metrics.
 
-Most tests run against the stub ONNX model in ``tests/fixtures/``; the bundled
-examples run against the committed model. No network: FastAPI's ``TestClient`` calls the app in-process.
+Most tests run against the stub regressor in ``tests/fixtures/`` and the committed
+early-stop classifier; the bundled examples run against both committed models. No network: FastAPI's ``TestClient`` calls the app in-process.
 """
 
 from __future__ import annotations
@@ -86,14 +86,17 @@ def test_index_is_a_placeholder_page(client: TestClient) -> None:
 def test_predict_happy_path(client: TestClient) -> None:
     r = client.post("/predict", json=SYNTHETIC)
     assert r.status_code == 200
-    assert r.json() == {
+    body = r.json()
+    # 42 Mbps for 10 s is 52.5 MB; the latest BytesAcked is 10,680,537. The stub's
+    # float32 log(42) moves the estimate by a few bytes.
+    assert body.pop("bytes_saved_est") == pytest.approx(52.5e6 - 10_680_537, abs=100)
+    assert body.pop("confidence") == pytest.approx(0.6224, abs=1e-3)
+    assert body == {
         "predicted_mbps": 42.0,  # the stub's constant
         "T_s": 2.0,
         "elapsed_s": 2.009,  # latest TCPInfo.ElapsedTime, 2,009,000 µs
-        "decision": None,
-        "confidence": None,
+        "decision": "stop",
         "expected_error": None,  # no results.json
-        "bytes_saved_est": None,
         "model_version": None,
     }
 
@@ -143,6 +146,26 @@ def test_missing_model_fails_startup(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(FileNotFoundError, match="PATHTRACK_MODEL"):
         with TestClient(predict.app):
             pass
+
+
+def test_missing_stop_model_fails_startup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(predict, "STOP_MODEL_PATH", tmp_path / "stop.onnx")
+    monkeypatch.setenv("PATHTRACK_MODEL", str(STUB))
+    with pytest.raises(FileNotFoundError, match=r"stop\.onnx"):
+        with TestClient(predict.app):
+            pass
+
+
+def test_feature_spec_checks_every_model(tmp_path: Path) -> None:
+    """The stop model alone is enough to fail the width check."""
+    stop = predict.load_model(predict.STOP_MODEL_PATH)
+    spec = predict.load_feature_spec(predict.FEATURE_SPEC_PATH, stop)
+    spec["aggregate_features"].pop()
+    (tmp_path / "spec.json").write_text(json.dumps(spec))
+    with pytest.raises(ValueError, match="'pathtrack_stop' takes input"):
+        predict.load_feature_spec(tmp_path / "spec.json", stop)
 
 
 def test_model_with_another_input_width_fails_startup(
@@ -230,7 +253,7 @@ def _input(body: dict[str, Any]) -> np.ndarray:
     """The model input predict.py builds for a body."""
     request = predict.PredictRequest.model_validate(body)
     spec = json.loads(predict.FEATURE_SPEC_PATH.read_text())
-    row, _ = predict.request_features(request)
+    row, *_ = predict.request_features(request)
     return predict.model_input(row, request.country, spec)
 
 
@@ -242,6 +265,48 @@ def test_measurements_after_t_change_nothing() -> None:
     late[0]["TCPInfo"].update(BytesAcked=10**9, CAState=4, RTT=900_000)
     b["measurements"] += late
     np.testing.assert_array_equal(_input(a), _input(b))
+
+
+# --- Early-stop decision (spec §5.2, §6) --------------------------------------------
+
+
+def test_stop_threshold_is_the_one_train_py_scored() -> None:
+    train = pytest.importorskip("train")
+    assert predict.STOP_THRESHOLD == train.STOP_THRESHOLDS[0]
+
+
+@pytest.mark.parametrize(
+    ("confidence", "mbps", "bytes_acked", "expected"),
+    [
+        pytest.param(0.4899, 80.0, 10**7, ("continue", None), id="just-below"),
+        pytest.param(0.49, 80.0, 10**7, ("stop", 90_000_000), id="at-threshold"),
+        pytest.param(0.4901, 80.0, 10**7, ("stop", 90_000_000), id="just-above"),
+        pytest.param(0.9, 800.0, 10**8, ("stop", 150_000_000), id="250-MB-cap"),
+        pytest.param(0.9, 800.0, 3 * 10**8, ("stop", 0), id="never-negative"),
+    ],
+)
+def test_stop_advice(
+    confidence: float, mbps: float, bytes_acked: int, expected: tuple[str, int | None]
+) -> None:
+    assert predict.stop_advice(confidence, mbps, bytes_acked) == expected
+
+
+def test_bytes_saved_counts_from_the_latest_measurement(client: TestClient) -> None:
+    """The decision uses the first T s; the bytes already sent are as of now."""
+    now, later = copy.deepcopy(SYNTHETIC), copy.deepcopy(SYNTHETIC)
+    latest = max(
+        (m for m in later["measurements"] if "TCPInfo" in m),
+        key=lambda m: m["TCPInfo"]["ElapsedTime"],
+    )
+    extra = copy.deepcopy(latest)
+    extra["TCPInfo"]["ElapsedTime"] = 2_900_000
+    extra["TCPInfo"]["BytesAcked"] += 5_000_000
+    later["measurements"].append(extra)
+    a = client.post("/predict", json=now).json()
+    b = client.post("/predict", json=later).json()
+    assert a["T_s"] == b["T_s"] == 2.0
+    assert a["confidence"] == b["confidence"]
+    assert a["bytes_saved_est"] - b["bytes_saved_est"] == 5_000_000
 
 
 # --- Country ----------------------------------------------------------------------
@@ -277,9 +342,12 @@ def real_client() -> Iterator[TestClient]:
             yield c
 
 
-@pytest.mark.parametrize("name", ["fast", "slow", "lossy"])
+@pytest.mark.parametrize(
+    ("name", "confidence", "decision"),
+    [("fast", 0.90, "stop"), ("slow", 0.29, "continue"), ("lossy", 0.41, "continue")],
+)
 def test_example_matches_the_training_pipeline(
-    real_client: TestClient, name: str
+    real_client: TestClient, name: str, confidence: float, decision: str
 ) -> None:
     """Example JSON → API equals committed Parquet → ``train.design`` → ONNX."""
     train = pytest.importorskip("train")
@@ -313,6 +381,12 @@ def test_example_matches_the_training_pipeline(
     assert r.json()["T_s"] == 2.0
     assert r.json()["expected_error"] == RESULTS["expected_error"]["2"]
     assert r.json()["model_version"] == RESULTS["model_version"]
+
+    stop = ort.InferenceSession(str(predict.STOP_MODEL_PATH))
+    assert r.json()["confidence"] == float(train.predict_stop_onnx(stop, X)[0])
+    assert r.json()["confidence"] == pytest.approx(confidence, abs=0.005)
+    assert r.json()["decision"] == decision
+    assert (r.json()["bytes_saved_est"] is None) == (decision == "continue")
 
     # examples/README.md states each test's id and real final throughput.
     lines = (ROOT / "examples" / "README.md").read_text().splitlines()
@@ -441,11 +515,13 @@ def test_metrics_expose_counters_and_histograms(client: TestClient) -> None:
     ex = (
         'pathtrack_predict_requests_total{route="/predict/example/{name}",status="200"}'
     )
+    stop = 'pathtrack_decisions_total{decision="stop"}'
+    go_on = 'pathtrack_decisions_total{decision="continue"}'
     before = client.get("/metrics").text
 
     client.post("/predict", json=SYNTHETIC)
     client.post("/predict", json={})
-    client.post("/predict/example/fast")
+    client.post("/predict/example/slow")
     r = client.get("/metrics")
 
     assert r.status_code == 200
@@ -454,6 +530,8 @@ def test_metrics_expose_counters_and_histograms(client: TestClient) -> None:
     assert _sample(after, ok) == _sample(before, ok) + 1
     assert _sample(after, bad) == _sample(before, bad) + 1
     assert _sample(after, ex) == _sample(before, ex) + 1
+    assert _sample(after, stop) == _sample(before, stop) + 1  # synthetic
+    assert _sample(after, go_on) == _sample(before, go_on) + 1  # slow
     for name in ("pathtrack_inference_seconds", "pathtrack_predicted_mbps"):
         count = f"{name}_count"
         assert _sample(after, count) == _sample(before, count) + 2

@@ -176,3 +176,12 @@ All numbers are on validation; nothing here touches the test split or the ASN ho
 - **Bytes at exactly T** are now computed in the repo (`data.bytes_at_exactly_t`): a straight line from the last snapshot at or before T to the next one, or to the end of the test where the data has no later snapshot (always at 3 s). It's an estimate for reporting and never an input. `web/results.json` has both counts; the README should quote the `_at_t` ones.
 - **Tolerances:** the validation figures match the notebook and the estimates of Dec 21 to within rounding (0.05 points). `train.py` stops if a retrained classifier is more than 1 point away; in two scratch runs that multiplied the inputs by 1 + 1e-6 × noise, to imitate another platform's rounding, the largest moves were 0.54 and 0.29 points. No other platform was tested. Tests hold the committed figures to 0.1 points of the notebook's, and `stop.onnx` to within 1e-4 of XGBoost's probability.
 - **Not served:** the API's `decision` stays `null`. The served regressor, its scores and `model_version` are unchanged.
+
+## 2026-12-22: Early-stop decision served in `/predict` (plan line 10 follow-up, Should)
+
+This replaces the "Not served" notes in the Dec 21 and Dec 22 early-stop entries. Neither model, the threshold nor `web/results.json` changed.
+
+- **`decision`** is `"stop"` when `models/stop.onnx` gives a probability of at least 0.49, the threshold chosen on validation. A test checks that the API's constant equals `train.STOP_THRESHOLDS[0]`.
+- **`confidence` is that probability, not rounded,** so a response can't show 0.49 next to `"continue"`. It's about the prediction (within ±15% of the final speed), not about the decision.
+- **The API keeps no state between requests.** The scores in `web/results.json` are for stopping at the first T that reaches the threshold, so a client gets that policy by asking at 1, 2 and 3 s and stopping at the first `"stop"`.
+- **`bytes_saved_est`** is `min(predicted_mbps × 10 s, 250 MB)` minus the latest `BytesAcked`, never below 0. Checked in a scratch run on the validation split, counting bytes at the last snapshot at or before T, for tests stopped at their first `"stop"`: the median error is 10% per test, but the total is 22% low (26–29% low over every `"stop"` at a given T), because 14% of validation tests send more than 260 MB and the largest sends 5.3 GB. The field description calls it a rough, low-side estimate.

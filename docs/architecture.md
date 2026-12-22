@@ -6,7 +6,7 @@ How data becomes a served prediction. The spec's diagrams are in [product-spec.m
 
 ## Pipeline
 
-Committed Parquet (`data/`) → `notebook.ipynb` (EDA, model comparison) and `train.py` (final model) → `models/model.onnx` + `models/feature_spec.json` + `web/results.json` → `predict.py`. Only `make extract` touches BigQuery, and only the maintainer runs it.
+Committed Parquet (`data/`) → `notebook.ipynb` (EDA, model comparison) and `train.py` (final model) → `models/model.onnx` + `models/stop.onnx` + `models/feature_spec.json` + `web/results.json` → `predict.py`. Only `make extract` touches BigQuery, and only the maintainer runs it.
 
 _TBD (plan line 14): diagram and the order of a full rebuild._
 
@@ -92,7 +92,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 |---|---|---|
 | `data/*.parquet`, `data/SHA256SUMS` | `make extract` (maintainer) | notebook, `train.py`, tests |
 | `models/model.onnx` | `train.py` | `predict.py` |
-| `models/stop.onnx` | `train.py` | tests only; not served |
+| `models/stop.onnx` | `train.py` | `predict.py` (`confidence`, `decision`) |
 | `models/feature_spec.json` | `train.py` | `predict.py` (feature order, standardization statistics) |
 | `web/results.json` | `train.py` | `predict.py` (`expected_error`, `model_version`), `web/index.html` |
 
@@ -137,20 +137,24 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 
 ## Serving
 
-One FastAPI app (`predict.py`) runs the model in ONNX Runtime. It loads the session once at startup and listens on `$PORT` (default 8080). Endpoints: `POST /predict`, `POST /predict/example/{name}`, `GET /`, `/healthz`, `/metrics`, `/docs`.
+One FastAPI app (`predict.py`) runs the regressor and the early-stop classifier in ONNX Runtime. It loads both sessions once at startup, and a missing file stops startup. It listens on `$PORT` (default 8080). Endpoints: `POST /predict`, `POST /predict/example/{name}`, `GET /`, `/healthz`, `/metrics`, `/docs`.
 
 **Request** (`POST /predict`): `{"measurements": [...], "country": "US"}`.
 
 - `measurements`: ndt7 messages in any order. Messages without `TCPInfo` are skipped, and a missing `BBRInfo` counts as 0. All 13 `TCPInfo` fields the model reads are required, as non-negative integers in M-Lab's units.
 - `country`: optional two-letter code. ndt7 messages don't carry it; without it the model input is `country_other`.
 
-**From request to prediction:** `data.snapshots_from_ndt7` → T is the largest of 1, 2 and 3 s at or before the latest measurement → `features.features_at` → `features.encode` with `models/feature_spec.json` → ONNX Runtime → `exp`. A test checks that this input equals `train.design`'s row for the same test. Startup fails if the model's input width and the feature spec disagree.
+**From request to prediction:** `data.snapshots_from_ndt7` → T is the largest of 1, 2 and 3 s at or before the latest measurement → `features.features_at` → `features.encode` with `models/feature_spec.json` → ONNX Runtime → `exp`. The same input row goes through `models/stop.onnx` for the early-stop decision. A test checks that this input equals `train.design`'s row for the same test. Startup fails if either model's input width and the feature spec disagree.
 
-**Response:** `predicted_mbps`, `T_s` (the cut used), `elapsed_s` (latest measurement), `expected_error` (validation error at `T_s`) and `model_version`. `decision`, `confidence` and `bytes_saved_est` are `null`.
+**Response:** `predicted_mbps`, `T_s` (the cut used), `elapsed_s` (latest measurement), `expected_error` (validation error at `T_s`), `model_version`, and the early-stop fields:
+
+- `confidence`: the classifier's probability that the prediction is within ±15% of the final speed, not rounded.
+- `decision`: `"stop"` if `confidence` is at least 0.49 (`predict.STOP_THRESHOLD`), else `"continue"`. At T = 3 s, `"continue"` means let the test finish.
+- `bytes_saved_est`: for `"stop"` only, else `null`. The bytes a 10 s test at `predicted_mbps` would send, capped at 250 MB, minus the latest `BytesAcked` (which can be after T), never below 0. A rough, low-side estimate: see [decisions.md](decisions.md), Dec 22.
 
 **422** for a malformed body, a latest measurement under 1 s, or fewer than 2 measurements at or before T. All use FastAPI's validation-error format.
 
-**Metrics** (`GET /metrics`): `pathtrack_predict_requests_total` (by route and status), `pathtrack_inference_seconds` and `pathtrack_predicted_mbps` (histograms).
+**Metrics** (`GET /metrics`): `pathtrack_predict_requests_total` (by route and status), `pathtrack_decisions_total` (by `decision`), `pathtrack_inference_seconds` (both models together) and `pathtrack_predicted_mbps` (histograms).
 
 **Settings** (all optional): `PORT`, `PATHTRACK_MODEL`, `PATHTRACK_RESULTS`, `PATHTRACK_EXAMPLES`.
 
