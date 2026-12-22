@@ -462,7 +462,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | 8 | M (+S) | Notebook: neural networks | MLP + GRU, the variation table, tuning, checkpoints, 3 seeds for the final NN; **S:** MLflow, early-stop head | Wed Dec 23 | Done (Dec 17; S items Dec 21) |
 | 9 | M | `train.py` + ONNX | Trains the chosen model; ONNX export + parity test; `models/`, `web/results.json`; metric-pinning test | Thu Dec 24 | Done (Dec 21) |
 | 10 | M | `predict.py` + tests | `/predict`, `/predict/example/{name}`, `/`, `/healthz`, `/metrics`; Pydantic models; API smoke tests; `examples/` | Fri Dec 25 | Done (Dec 22) |
-| 11 | M | Container | `Dockerfile` (uv, no `train` group, Lambda Web Adapter); CI image build; `make docker-build docker-run`; local test on the Mac | Fri Dec 25 | ☐ |
+| 11 | M | Container | `Dockerfile` (uv, no `train` group, Lambda Web Adapter); CI image build; `make docker-build docker-run`; local test on the Mac | Fri Dec 25 | Done (Dec 22) |
 | 12 | M (+S) | **Lambda deploy** | Terraform in `terraform/` (`us-east-1`; `pt-` ECR, Lambda, Function URL, logs, budget); Jenna applies; live Function URL; screenshot. **Hard gate:** working by Sat Dec 26. **S:** ACM certificate + CloudFront + Namecheap CNAMEs for `pathtrack.jennasrunbooks.com` | Sat Dec 26 | ☐ |
 | 13 | S | Kubernetes | Helm chart + HPA + probes + resources on kind; metrics-server; kube-prometheus-stack and a Grafana panel; `make deploy-kind` (plain Helm, pinned versions); load test showing scale-out; screenshots. **Cut** if not working by Mon Dec 28 | Mon Dec 28 | ☐ |
 | 14 | M | README + review path | README (problem, data + citation, EDA, results table, how to run, rubric map); `REVIEWING.md` (one-call demo first); `web/index.html`; `docs/architecture.md` | Fri Jan 1 | ☐ |
