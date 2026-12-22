@@ -141,6 +141,12 @@ All numbers are on validation; nothing here touches the test split or the ASN ho
 - **`expected_error` is keyed by T,** because the API reports the error at the T each request uses (decision of Dec 17).
 - **`model_version` ends in a hash of `model.onnx`,** not a commit: PRs are squash-merged, so a branch commit wouldn't be on `main`.
 
+## 2026-12-22: `country` is an optional request field (plan line 10)
+
+- **Decision:** `POST /predict` accepts an optional two-letter `country` next to `measurements`. Without it, the model input is `country_other`.
+- **Why:** country is a model input (spec §4), but ndt7 messages don't carry it.
+- **Cost of leaving it out:** on validation, MdRE at T = 1 / 2 / 3 s goes from 20.8% / 12.5% / 9.7% to 21.2% / 12.6% / 9.8%. `expected_error` is measured with the country, so it's slightly optimistic for requests without one. Computed in a scratch run.
+
 ## 2026-12-22: Early-stop head scored on the test split (plan line 9, Should)
 
 `train.py` now trains the early-stop classifier as notebook section 5 does, exports it to `models/stop.onnx`, and scores it on every set. Both thresholds were chosen on validation, and nothing was changed after seeing the test split.

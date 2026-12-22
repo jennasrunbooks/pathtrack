@@ -1,0 +1,27 @@
+{
+  "AppInfo": {
+    "ElapsedTime": 1234,
+    "NumBytes": 1234
+  },
+  "ConnectionInfo": {
+    "Client": "1.2.3.4:5678",
+    "Server": "[::1]:2345",
+    "UUID": "<platform-specific-string>",
+    "StartTime": "2019-07-16T15:26:05.987748459-04:00"
+  },
+  "Origin": "server",
+  "Test": "download",
+  "TCPInfo": {
+    "BusyTime": 1234,
+    "BytesAcked": 1234,
+    "BytesReceived": 1234,
+    "BytesSent": 1234,
+    "BytesRetrans": 1234,
+    "ElapsedTime": 1234,
+    "MinRTT": 1234,
+    "RTT": 1234,
+    "RTTVar": 1234,
+    "RWndLimited": 1234,
+    "SndBufLimited": 1234
+  }
+}

@@ -139,7 +139,20 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 
 One FastAPI app (`predict.py`) runs the model in ONNX Runtime. It loads the session once at startup and listens on `$PORT` (default 8080). Endpoints: `POST /predict`, `POST /predict/example/{name}`, `GET /`, `/healthz`, `/metrics`, `/docs`.
 
-_TBD (plan line 10): request and response shapes, metrics._
+**Request** (`POST /predict`): `{"measurements": [...], "country": "US"}`.
+
+- `measurements`: ndt7 messages in any order. Messages without `TCPInfo` are skipped, and a missing `BBRInfo` counts as 0. All 13 `TCPInfo` fields the model reads are required, as non-negative integers in M-Lab's units.
+- `country`: optional two-letter code. ndt7 messages don't carry it; without it the model input is `country_other`.
+
+**From request to prediction:** `data.snapshots_from_ndt7` → T is the largest of 1, 2 and 3 s at or before the latest measurement → `features.features_at` → `features.encode` with `models/feature_spec.json` → ONNX Runtime → `exp`. A test checks that this input equals `train.design`'s row for the same test. Startup fails if the model's input width and the feature spec disagree.
+
+**Response:** `predicted_mbps`, `T_s` (the cut used), `elapsed_s` (latest measurement), `expected_error` (validation error at `T_s`) and `model_version`. `decision`, `confidence` and `bytes_saved_est` are `null`.
+
+**422** for a malformed body, a latest measurement under 1 s, or fewer than 2 measurements at or before T. All use FastAPI's validation-error format.
+
+**Metrics** (`GET /metrics`): `pathtrack_predict_requests_total` (by route and status), `pathtrack_inference_seconds` and `pathtrack_predicted_mbps` (histograms).
+
+**Settings** (all optional): `PORT`, `PATHTRACK_MODEL`, `PATHTRACK_RESULTS`, `PATHTRACK_EXAMPLES`.
 
 ## Deployment
 
