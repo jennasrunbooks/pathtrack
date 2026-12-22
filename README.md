@@ -138,20 +138,22 @@ curl -s -X POST localhost:8080/predict -H 'Content-Type: application/json' \
      -d @examples/fast.json | uv run python -m json.tool
 ```
 
-The response (shape shown; values come from the trained model and `web/results.json`):
+The response for `fast`:
 
 ```json
 {
-  "predicted_mbps": 0.0,
+  "predicted_mbps": 404.53,
   "T_s": 2.0,
-  "elapsed_s": 2.8,
-  "decision": null,
-  "confidence": null,
-  "expected_error": {"median_rel": 0.0, "source": "validation, T=2s"},
-  "bytes_saved_est": null,
-  "model_version": "..."
+  "elapsed_s": 2.819829,
+  "decision": "stop",
+  "confidence": 0.8978592157363892,
+  "expected_error": {"median_rel": 0.125494, "source": "validation, T=2s"},
+  "bytes_saved_est": 113410373,
+  "model_version": "2026.12.22-xgb-c7c641"
 }
 ```
+
+`confidence` is the estimated probability that the prediction is within ±15% of the final speed. `decision` is `"stop"` when that's at least 0.49, else `"continue"`. `bytes_saved_est` is a rough, low-side estimate, and `null` for `"continue"`.
 
 `examples/README.md` gives each example's real final throughput, so you can check the prediction. To call the live service, replace `localhost:8080` with `https://pathtrack.jennasrunbooks.com`.
 

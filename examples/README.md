@@ -16,6 +16,14 @@ curl -s -X POST http://localhost:8080/predict/example/fast
 
 **What to expect.** Each file holds the test's measurements from its first 3 s. The last one comes just before 3 s, so the API predicts at T = 2 s (`"T_s": 2.0`) and ignores the later ones. `expected_error` is the model's median error at that T: half of all tests do better, half do worse.
 
+**Stop or continue.** `confidence` is the estimated probability that the prediction is within ±15% of the final speed, and `decision` is `stop` from 0.49 up:
+
+- `fast`: predicted 404.5 Mbps, confidence 0.90 → `stop`
+- `slow`: predicted 6.6 Mbps, confidence 0.29 → `continue`
+- `lossy`: predicted 31.9 Mbps, confidence 0.41 → `continue`
+
+For `stop`, `bytes_saved_est` is a rough, low-side estimate of the bytes the rest of the test would have sent (113 MB for `fast`). For `continue` it's `null`.
+
 **How they were picked.** By a fixed rule that never looks at a prediction: the test-week tests closest to the 90th and 10th percentile of final throughput, and a typical one among the 10% with the most retransmission. [`scripts/build_examples.py`](../scripts/build_examples.py) has the exact rule and rebuilds the files.
 
 ## Format
