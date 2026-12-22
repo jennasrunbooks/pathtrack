@@ -1,0 +1,145 @@
+{
+  "description": "An M-Lab download test with heavy retransmission, first 3 s. M-Lab NDT, CC0.",
+  "test_id": "ndt-rdsfr_1794058211_0000000000104645",
+  "country": "GP",
+  "measurements": [
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 93001,
+        "BytesAcked": 0,
+        "RTT": 132440,
+        "RTTVar": 66220,
+        "MinRTT": 132440,
+        "SndCwnd": 10,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 0,
+        "SndBufLimited": 0,
+        "BusyTime": 93000,
+        "DeliveryRate": 0
+      },
+      "BBRInfo": {
+        "BW": 0,
+        "MinRTT": 132440
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 619252,
+        "BytesAcked": 151884,
+        "RTT": 131889,
+        "RTTVar": 11,
+        "MinRTT": 131853,
+        "SndCwnd": 116,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 42000,
+        "SndBufLimited": 0,
+        "BusyTime": 619000,
+        "DeliveryRate": 538028
+      },
+      "BBRInfo": {
+        "BW": 537974,
+        "MinRTT": 131853
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 1155980,
+        "BytesAcked": 2048424,
+        "RTT": 150811,
+        "RTTVar": 2781,
+        "MinRTT": 131842,
+        "SndCwnd": 1415,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 126000,
+        "SndBufLimited": 0,
+        "BusyTime": 1156000,
+        "DeliveryRate": 6688729
+      },
+      "BBRInfo": {
+        "BW": 7129515,
+        "MinRTT": 131842
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 1768326,
+        "BytesAcked": 4447980,
+        "RTT": 179305,
+        "RTTVar": 4269,
+        "MinRTT": 131842,
+        "SndCwnd": 1898,
+        "TotalRetrans": 420,
+        "BytesRetrans": 612516,
+        "CAState": 0,
+        "RWndLimited": 537000,
+        "SndBufLimited": 0,
+        "BusyTime": 1768000,
+        "DeliveryRate": 3034272
+      },
+      "BBRInfo": {
+        "BW": 7129515,
+        "MinRTT": 131842
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 2335800,
+        "BytesAcked": 5631356,
+        "RTT": 169679,
+        "RTTVar": 16735,
+        "MinRTT": 131842,
+        "SndCwnd": 1181,
+        "TotalRetrans": 838,
+        "BytesRetrans": 1222592,
+        "CAState": 3,
+        "RWndLimited": 901000,
+        "SndBufLimited": 0,
+        "BusyTime": 2336000,
+        "DeliveryRate": 2501232
+      },
+      "BBRInfo": {
+        "BW": 7129515,
+        "MinRTT": 131842
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 2961565,
+        "BytesAcked": 8763832,
+        "RTT": 239612,
+        "RTTVar": 2358,
+        "MinRTT": 131784,
+        "SndCwnd": 814,
+        "TotalRetrans": 1068,
+        "BytesRetrans": 1558392,
+        "CAState": 3,
+        "RWndLimited": 1035000,
+        "SndBufLimited": 0,
+        "BusyTime": 2961000,
+        "DeliveryRate": 3854296
+      },
+      "BBRInfo": {
+        "BW": 7129515,
+        "MinRTT": 131784
+      }
+    }
+  ]
+}

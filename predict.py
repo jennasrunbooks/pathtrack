@@ -8,14 +8,16 @@ Endpoints (spec §6):
 - ``GET /healthz``, ``GET /metrics`` (Prometheus), ``GET /docs`` (Swagger UI)
 
 The ONNX session is loaded once at startup from ``models/model.onnx``, or from
-``$PATHTRACK_MODEL``. ``expected_error`` and ``model_version`` come from
-``web/results.json`` (``$PATHTRACK_RESULTS``) and are ``null`` without it.
+``$PATHTRACK_MODEL`` (tests use the stub in ``tests/fixtures/``). Its input is the
+``aggregate`` vector ``train.py`` trained on: ``features_at`` + ``encode`` from
+:mod:`pathtrack.features`, with ``models/feature_spec.json``. ``expected_error``
+and ``model_version`` come from ``web/results.json`` (``$PATHTRACK_RESULTS``) and
+are ``null`` without it.
 
-**Skeleton (issue #8).** Until plan line 9 ships the trained model, the model is
-the stub ``tests/fixtures/stub_model.onnx``, and :func:`model_input` passes it the
-last snapshot instead of features. Run locally with:
-
-    PATHTRACK_MODEL=tests/fixtures/stub_model.onnx make serve
+**Which T a request uses** (spec §6): the largest T in {1, 2, 3} s at or before the
+latest measurement; measurements after T are ignored. A request whose latest
+measurement is under 1 s, or with fewer than 2 by T, gets a 422: the model was
+never trained or scored on those.
 
 Runtime dependencies only: no torch, xgboost, scikit-learn, pandas, mlflow or
 onnx (``tests/test_api.py`` checks the imports).
@@ -29,7 +31,7 @@ import math
 import os
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,17 +41,26 @@ import numpy as np
 import onnxruntime as ort
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi import Path as PathParam
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from pathtrack.data import snapshots_from_ndt7
-from pathtrack.features import SNAPSHOT_FIELDS, Snapshots
+from pathtrack.features import (
+    MIN_SNAPSHOTS,
+    T_VALUES,
+    Excluded,
+    Features,
+    encode,
+    features_at,
+)
 
 log = logging.getLogger("pathtrack.api")
 
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = ROOT / "models" / "model.onnx"
+FEATURE_SPEC_PATH = ROOT / "models" / "feature_spec.json"
 RESULTS_PATH = ROOT / "web" / "results.json"
 EXAMPLES_DIR = ROOT / "examples"
 EXAMPLE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
@@ -151,7 +162,26 @@ class PredictRequest(BaseModel):
         json_schema_extra={
             "examples": [
                 {
+                    "country": "US",
                     "measurements": [
+                        {
+                            "TCPInfo": {
+                                "ElapsedTime": 512340,
+                                "BytesAcked": 2210400,
+                                "RTT": 29870,
+                                "RTTVar": 2410,
+                                "MinRTT": 24310,
+                                "SndCwnd": 154,
+                                "TotalRetrans": 0,
+                                "BytesRetrans": 0,
+                                "CAState": 0,
+                                "RWndLimited": 0,
+                                "SndBufLimited": 0,
+                                "BusyTime": 538000,
+                                "DeliveryRate": 6231900,
+                            },
+                            "BBRInfo": {"BW": 6402115, "MinRTT": 24310},
+                        },
                         {
                             "TCPInfo": {
                                 "ElapsedTime": 1004211,
@@ -169,19 +199,28 @@ class PredictRequest(BaseModel):
                                 "DeliveryRate": 6604125,
                             },
                             "BBRInfo": {"BW": 6748301, "MinRTT": 24310},
-                        }
-                    ]
+                        },
+                    ],
                 }
             ]
         },
     )
 
+    country: str | None = Field(
+        default=None,
+        pattern=r"^[A-Z]{2}$",
+        description=(
+            "The client's country, as an ISO 3166-1 alpha-2 code such as US. "
+            "Optional: ndt7 messages don't carry it. Without it, or for a country "
+            "outside the 30 most common in training, the model uses 'other'."
+        ),
+    )
     measurements: list[Measurement] = Field(
         min_length=1,
         max_length=MAX_MEASUREMENTS,
         description=(
-            "ndt7 messages in any order; at least one must be a server measurement "
-            "with TCPInfo."
+            "ndt7 messages in any order. The latest server measurement (TCPInfo) "
+            "must be at 1 s or later, with at least 2 at or before the T used."
         ),
     )
 
@@ -210,9 +249,13 @@ class PredictResponse(BaseModel):
     predicted_mbps: float = Field(
         description="Predicted mean throughput of the whole test, Mbps."
     )
-    elapsed_s: float = Field(
-        description="Time of the latest server measurement used, s."
+    T_s: float = Field(
+        description=(
+            "The cut the prediction uses, s: the largest of 1, 2 and 3 at or before "
+            "elapsed_s. Later measurements are ignored."
+        )
     )
+    elapsed_s: float = Field(description="Time of the latest server measurement, s.")
     decision: Literal["stop", "continue"] | None = Field(
         default=None, description="Early-stop advice; null until that head exists."
     )
@@ -221,11 +264,15 @@ class PredictResponse(BaseModel):
         description="Confidence in the decision, 0–1; null until that head exists.",
     )
     expected_error: ExpectedError | None = Field(
-        default=None, description="From web/results.json; null if it's missing."
+        default=None,
+        description=(
+            "The served model's validation error at T_s, from web/results.json; "
+            "null if it's missing."
+        ),
     )
     bytes_saved_est: int | None = Field(
         default=None,
-        description="Bytes saved by stopping now, bytes; null in the skeleton.",
+        description="Bytes saved by stopping now, bytes; null until it's estimated.",
     )
     model_version: str | None = Field(
         default=None, description="From web/results.json; null if it's missing."
@@ -265,7 +312,8 @@ PREDICTED_MBPS = Histogram(
 class Service:
     session: ort.InferenceSession
     input_name: str
-    expected_error: ExpectedError | None
+    feature_spec: Mapping[str, Any]
+    expected_error: dict[float, ExpectedError]  # by T, s
     model_version: str | None
     examples: dict[str, PredictRequest]
 
@@ -274,35 +322,57 @@ def load_model(path: Path) -> ort.InferenceSession:
     """An ONNX Runtime CPU session for ``path``; ``FileNotFoundError`` if absent."""
     if not path.is_file():
         raise FileNotFoundError(
-            f"no model at {path}. Train one (plan line 9) or set PATHTRACK_MODEL, "
+            f"no model at {path}. Train one (`make train`) or set PATHTRACK_MODEL, "
             "e.g. PATHTRACK_MODEL=tests/fixtures/stub_model.onnx"
         )
     return ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
 
 
-def load_results(path: Path) -> tuple[ExpectedError | None, str | None]:
-    """``(expected_error, model_version)`` from ``web/results.json``.
+def load_feature_spec(path: Path, session: ort.InferenceSession) -> dict[str, Any]:
+    """``models/feature_spec.json``, checked against the model's input width.
 
-    Reads the top-level keys ``expected_error`` (``{"median_rel", "source"}``) and
-    ``model_version`` (str). A missing or unreadable file, or a key that's absent
-    or malformed, gives ``None`` for that value; nothing is made up.
+    Raises ``ValueError`` if they disagree, so a model and spec from different
+    training runs stop startup instead of failing on the first request.
+    """
+    spec = json.loads(path.read_text())
+    n_features = len(spec["aggregate_features"])
+    shape = session.get_inputs()[0].shape
+    if len(shape) != 2 or shape[1] != n_features:
+        raise ValueError(
+            f"the model takes input of shape {shape}, but {path} has "
+            f"{n_features} aggregate features"
+        )
+    return spec
+
+
+def load_results(path: Path) -> tuple[dict[float, ExpectedError], str | None]:
+    """``(expected_error by T, model_version)`` from ``web/results.json``.
+
+    Reads the top-level keys ``expected_error`` (keyed ``"1"``, ``"2"``, ``"3"``,
+    each ``{"median_rel", "source"}``) and ``model_version`` (str). A missing or
+    unreadable file, or an entry that's absent or malformed, leaves that value
+    out (``null`` in responses); nothing is made up.
     """
     try:
         results = json.loads(path.read_text())
     except FileNotFoundError:
         log.info("no %s: expected_error and model_version are null", path)
-        return None, None
+        return {}, None
     except (OSError, ValueError) as e:
         log.warning(
             "can't read %s (%s): expected_error and model_version null", path, e
         )
-        return None, None
+        return {}, None
     if not isinstance(results, dict):
-        return None, None
-    try:
-        expected = ExpectedError.model_validate(results.get("expected_error"))
-    except ValidationError:
-        expected = None
+        return {}, None
+    by_t = results.get("expected_error")
+    expected: dict[float, ExpectedError] = {}
+    for T in T_VALUES:
+        entry = by_t.get(f"{T:g}") if isinstance(by_t, dict) else None
+        try:
+            expected[T] = ExpectedError.model_validate(entry)
+        except ValidationError:
+            log.warning("%s has no usable expected_error for T = %g s", path, T)
     version = results.get("model_version")
     return expected, version if isinstance(version, str) else None
 
@@ -310,17 +380,20 @@ def load_results(path: Path) -> tuple[ExpectedError | None, str | None]:
 def load_examples(directory: Path) -> dict[str, PredictRequest]:
     """Every ``examples/<name>.json``, validated as a :class:`PredictRequest`.
 
-    Raises ``ValueError`` if a bundled example is invalid, so a broken file stops
-    startup instead of failing on a reviewer's first ``curl``.
+    Raises ``ValueError`` if a bundled example is invalid or too short to predict
+    from, so a broken file stops startup instead of failing on a reviewer's first
+    ``curl``.
     """
     examples: dict[str, PredictRequest] = {}
     for path in sorted(directory.glob("*.json")):
         if not EXAMPLE_NAME.fullmatch(path.stem):
             continue
         try:
-            examples[path.stem] = PredictRequest.model_validate_json(path.read_bytes())
-        except ValidationError as e:
+            example = PredictRequest.model_validate_json(path.read_bytes())
+            request_features(example)
+        except ValueError as e:  # includes pydantic's ValidationError
             raise ValueError(f"invalid example {path}: {e}") from e
+        examples[path.stem] = example
     return examples
 
 
@@ -336,6 +409,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.service = Service(
         session=session,
         input_name=session.get_inputs()[0].name,
+        feature_spec=load_feature_spec(FEATURE_SPEC_PATH, session),
         expected_error=expected,
         model_version=version,
         examples=load_examples(_env_path("PATHTRACK_EXAMPLES", EXAMPLES_DIR)),
@@ -346,23 +420,65 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 # --- Prediction ---------------------------------------------------------------------
 
 
-def model_input(snapshots: Snapshots) -> np.ndarray:
-    """The stub model's input: float32 ``(1, 15)``, the last snapshot's values.
+class NotPredictable(ValueError):
+    """A valid request the model can't answer: too early, or too few snapshots."""
 
-    Columns follow ``SNAPSHOT_FIELDS`` in canonical units (s, ms, Mbps, bytes).
-    Skeleton only: plan line 10 replaces this with ``features_at`` + ``encode``
-    from :mod:`pathtrack.features` once the trained model exists.
+
+def request_features(request: PredictRequest) -> tuple[Features, float]:
+    """``(features at the request's T, latest measurement's time in s)``.
+
+    T is the largest of ``T_VALUES`` at or before the latest measurement;
+    ``features_at`` drops everything after it. Raises :class:`NotPredictable`
+    under the training exclusions (spec §3.4): nothing at 1 s or later, or fewer
+    than 2 snapshots at or before T.
     """
-    last = [snapshots[name][-1] for name in SNAPSHOT_FIELDS]
-    return np.asarray([last], dtype=np.float32)
-
-
-def predict_one(service: Service, request: PredictRequest) -> PredictResponse:
-    """Run the model on one request; Mbps out, as ``exp`` of its log-Mbps output."""
     snapshots = snapshots_from_ndt7(
         m.model_dump(exclude_none=True) for m in request.measurements
     )
-    x = model_input(snapshots)
+    elapsed_s = float(snapshots["t_s"][-1])
+    if elapsed_s < min(T_VALUES):
+        raise NotPredictable(
+            f"the latest server measurement is at {elapsed_s:g} s; a prediction "
+            f"needs one at {min(T_VALUES):g} s or later"
+        )
+    T = max(t for t in T_VALUES if t <= elapsed_s)
+    features = features_at(snapshots, T)
+    if isinstance(features, Excluded):
+        raise NotPredictable(
+            f"only {features.n_snapshots} server measurement(s) at or before "
+            f"T = {T:g} s; a prediction needs at least {MIN_SNAPSHOTS}"
+        )
+    return features, elapsed_s
+
+
+def model_input(
+    features: Features, country: str | None, spec: Mapping[str, Any]
+) -> np.ndarray:
+    """The model's input: float32 ``(1, n)``, as ``train.design`` builds each row."""
+    _, aggregate = encode(features, country, spec)
+    return np.asarray([aggregate], dtype=np.float32)
+
+
+def predict_one(service: Service, request: PredictRequest) -> PredictResponse:
+    """Run the model on one request; Mbps out, as ``exp`` of its log-Mbps output.
+
+    A request the model can't answer becomes a 422 in the same format as any
+    other validation error.
+    """
+    try:
+        features, elapsed_s = request_features(request)
+    except NotPredictable as e:
+        raise RequestValidationError(
+            [
+                {
+                    "type": "not_predictable",
+                    "loc": ("body", "measurements"),
+                    "msg": str(e),
+                    "input": None,
+                }
+            ]
+        ) from e
+    x = model_input(features, request.country, service.feature_spec)
     start = time.perf_counter()
     outputs = service.session.run(None, {service.input_name: x})
     INFERENCE_SECONDS.observe(time.perf_counter() - start)
@@ -371,8 +487,9 @@ def predict_one(service: Service, request: PredictRequest) -> PredictResponse:
     PREDICTED_MBPS.observe(mbps)
     return PredictResponse(
         predicted_mbps=round(mbps, 2),
-        elapsed_s=float(snapshots["t_s"][-1]),
-        expected_error=service.expected_error,
+        T_s=features.T,
+        elapsed_s=elapsed_s,
+        expected_error=service.expected_error.get(features.T),
         model_version=service.model_version,
     )
 
@@ -385,7 +502,17 @@ app = FastAPI(
     description=(
         "Post the ndt7 server measurements a download test has produced so far "
         "(TCPInfo and BBRInfo blocks, in M-Lab's units: µs, bytes, bytes/s) and get "
-        "the test's predicted mean throughput in Mbps. Trained on "
+        "the test's predicted mean throughput in Mbps.\n\n"
+        "**When:** the prediction uses the first T seconds, where T is the largest "
+        "of 1, 2 and 3 s at or before the latest measurement. Before 1 s, or with "
+        "fewer than 2 measurements by T, the answer is a 422.\n\n"
+        "**Which fields:** the full `TCP_INFO` an M-Lab ndt7 server sends. That is "
+        "more than the example in the ndt7 protocol spec shows: `SndCwnd`, "
+        "`TotalRetrans`, `CAState` and `DeliveryRate` are also required. "
+        "`BBRInfo` and `country` are optional. Tested against the spec's "
+        "documented message shape and archived M-Lab measurements, not a live "
+        "ndt7 client.\n\n"
+        "Trained on "
         "*The M-Lab NDT Data Set, 2026-10-26 to 2026-11-22* (CC0)."
     ),
     lifespan=lifespan,
@@ -457,7 +584,7 @@ PLACEHOLDER_PAGE = """<!DOCTYPE html>
 The results page is coming (plan line 14).</p>
 <ul>
 <li><a href="/docs">API docs</a></li>
-<li><code>curl -X POST /predict/example/synthetic</code></li>
+<li><code>curl -X POST /predict/example/fast</code></li>
 </ul>
 <p>Data: <em>The M-Lab NDT Data Set, 2026-10-26 to 2026-11-22</em> (CC0).</p>
 </body></html>

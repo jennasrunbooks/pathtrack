@@ -18,7 +18,7 @@ git checkout capstone1-submission
 curl -s -X POST https://pathtrack.jennasrunbooks.com/predict/example/fast
 ```
 
-That runs a bundled real speed test through the deployed model and returns the predicted final throughput after 1 second. [examples/README.md](examples/README.md) gives the test's real final throughput, so you can check the answer. The first call after a quiet period is a Lambda cold start and takes a few seconds. If the custom domain is ever unreachable, the direct Lambda URL in the README works the same way.
+That runs a bundled real speed test through the deployed model and returns the final throughput predicted from its first 2 seconds. [examples/README.md](examples/README.md) gives the test's real final throughput, so you can check the answer. The first call after a quiet period is a Lambda cold start and takes a few seconds. If the custom domain is ever unreachable, the direct Lambda URL in the README works the same way.
 
 ## Start here (2 min)
 

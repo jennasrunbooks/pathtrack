@@ -1,0 +1,214 @@
+{
+  "description": "A fast M-Lab download test, first 3 s. M-Lab NDT, CC0.",
+  "test_id": "ndt-v67j7_1794099470_0000000000116A15",
+  "country": "BR",
+  "measurements": [
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 25054,
+        "BytesAcked": 5894,
+        "RTT": 32877,
+        "RTTVar": 13336,
+        "MinRTT": 32258,
+        "SndCwnd": 10,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 0,
+        "SndBufLimited": 0,
+        "BusyTime": 64000,
+        "DeliveryRate": 191858
+      },
+      "BBRInfo": {
+        "BW": 0,
+        "MinRTT": 32258
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 650083,
+        "BytesAcked": 16311446,
+        "RTT": 69941,
+        "RTTVar": 1172,
+        "MinRTT": 30905,
+        "SndCwnd": 3796,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 63000,
+        "SndBufLimited": 0,
+        "BusyTime": 689000,
+        "DeliveryRate": 58163748
+      },
+      "BBRInfo": {
+        "BW": 58163716,
+        "MinRTT": 30905
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 1275326,
+        "BytesAcked": 53675780,
+        "RTT": 46456,
+        "RTTVar": 3310,
+        "MinRTT": 30905,
+        "SndCwnd": 4451,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 63000,
+        "SndBufLimited": 0,
+        "BusyTime": 1314000,
+        "DeliveryRate": 68726098
+      },
+      "BBRInfo": {
+        "BW": 68726030,
+        "MinRTT": 30905
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 1717203,
+        "BytesAcked": 75156721,
+        "RTT": 57452,
+        "RTTVar": 4751,
+        "MinRTT": 30905,
+        "SndCwnd": 4451,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 63000,
+        "SndBufLimited": 0,
+        "BusyTime": 1756000,
+        "DeliveryRate": 68726098
+      },
+      "BBRInfo": {
+        "BW": 68726030,
+        "MinRTT": 30905
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 2058325,
+        "BytesAcked": 93684421,
+        "RTT": 66361,
+        "RTTVar": 11162,
+        "MinRTT": 30905,
+        "SndCwnd": 4451,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 63000,
+        "SndBufLimited": 0,
+        "BusyTime": 2097000,
+        "DeliveryRate": 68726098
+      },
+      "BBRInfo": {
+        "BW": 68726030,
+        "MinRTT": 30905
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 2362419,
+        "BytesAcked": 111275649,
+        "RTT": 47843,
+        "RTTVar": 6977,
+        "MinRTT": 30905,
+        "SndCwnd": 4451,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 63000,
+        "SndBufLimited": 0,
+        "BusyTime": 2401000,
+        "DeliveryRate": 68726098
+      },
+      "BBRInfo": {
+        "BW": 68726030,
+        "MinRTT": 30905
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 2403247,
+        "BytesAcked": 113240577,
+        "RTT": 60477,
+        "RTTVar": 3245,
+        "MinRTT": 30905,
+        "SndCwnd": 4451,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 63000,
+        "SndBufLimited": 0,
+        "BusyTime": 2442000,
+        "DeliveryRate": 68726098
+      },
+      "BBRInfo": {
+        "BW": 68726030,
+        "MinRTT": 30905
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 2428324,
+        "BytesAcked": 115098605,
+        "RTT": 61115,
+        "RTTVar": 1827,
+        "MinRTT": 30905,
+        "SndCwnd": 4451,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 63000,
+        "SndBufLimited": 0,
+        "BusyTime": 2467000,
+        "DeliveryRate": 68726098
+      },
+      "BBRInfo": {
+        "BW": 68726030,
+        "MinRTT": 30905
+      }
+    },
+    {
+      "Origin": "server",
+      "Test": "download",
+      "TCPInfo": {
+        "ElapsedTime": 2819829,
+        "BytesAcked": 136589627,
+        "RTT": 49236,
+        "RTTVar": 2694,
+        "MinRTT": 30905,
+        "SndCwnd": 4451,
+        "TotalRetrans": 0,
+        "BytesRetrans": 0,
+        "CAState": 0,
+        "RWndLimited": 63000,
+        "SndBufLimited": 0,
+        "BusyTime": 2858000,
+        "DeliveryRate": 68726098
+      },
+      "BBRInfo": {
+        "BW": 68726030,
+        "MinRTT": 30905
+      }
+    }
+  ]
+}

@@ -1,11 +1,11 @@
-"""Build ``tests/fixtures/stub_model.onnx``: a stand-in until plan line 9.
+"""Build ``tests/fixtures/stub_model.onnx``: a stand-in for tests.
 
 The stub is a linear model with all-zero weights: ``log_mbps = x @ 0 + log(42)``.
 Whatever it's given, it predicts 42 Mbps, so API tests can check the whole
 request → ONNX Runtime → response path without a trained model.
 
-- input ``x``: float32 ``(batch, 15)``, the last snapshot's values in the order of
-  ``pathtrack.features.SNAPSHOT_FIELDS`` (canonical units: s, ms, Mbps, bytes)
+- input ``x``: float32 ``(batch, 57)``, the same shape the served model takes: the
+  ``aggregate`` vector from ``pathtrack.features.encode``
 - output ``log_mbps``: float32 ``(batch, 1)``, natural log of the predicted Mbps,
   the same target scale the real model uses (spec §5.1)
 
@@ -27,10 +27,10 @@ import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
-from pathtrack.features import SNAPSHOT_FIELDS
+from pathtrack.features import AGGREGATE_NUMERIC_NAMES, N_COUNTRIES
 
 STUB_MBPS = 42.0
-N_INPUTS = len(SNAPSHOT_FIELDS)  # 15
+N_INPUTS = len(AGGREGATE_NUMERIC_NAMES) + N_COUNTRIES + 1  # 57, with country_other
 OPSET = 17
 IR_VERSION = 8  # read by any onnxruntime from 1.10 on
 OUT = Path(__file__).resolve().parent / "stub_model.onnx"
