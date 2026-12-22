@@ -104,3 +104,15 @@ All numbers are validation MdRE at T = 1 / 2 / 3 s; nothing here touches the tes
 - **Sequence standardization:** `fit_feature_spec` now pools each training test's longest kept cut once (from the #21 QA review), so the 906 training tests already over by 3 s count (887 of them are kept at T = 1 or 2 s). Aggregate statistics, and so the classic models' results, are unchanged.
 - **Not done, and could change the ranking:** the tuned GRU's best epoch was 38 of 40, so it was still improving slowly. A longer limit might close part of the 0.3-point gap; it wasn't tried, to keep the notebook near half an hour.
 - **Weak spot, still open:** under 10 Mbps at T = 1 s every learned model is worse than baseline A (46.0%): GRU 49.1%, MLP 55.2%, XGBoost 55.6%.
+
+## 2026-12-21: MLflow tracking and the early-stop head (plan line 8, Should)
+
+All numbers are on validation; nothing here touches the test split or the ASN hold-out. The test-split figure for the README comes from `train.py` (plan line 9).
+
+- **MLflow:** the notebook's existing run helpers log every ridge, XGBoost, MLP and GRU tuning run (47) with its settings and per-T metrics; no extra training. The store is local files in `mlruns/` (gitignored), as the spec says. MLflow 3.18 has that store in maintenance mode and refuses it unless `MLFLOW_ALLOW_FILE_STORE=true`, so the notebook sets it, and turns off MLflow's telemetry.
+- **Early-stop head:** an XGBoost classifier on the same 57 inputs, predicting "XGBoost's error at T is within ±15%". It reuses the regressor's tuned settings, with early stopping on validation log loss (117 trees). Depth 4 and 6 were tried in a scratch run and gave the same results to within 0.5 points of bytes saved.
+- **Labels from cross-fitted predictions:** 5 blocks of consecutive training dates (`evaluation.date_folds`), 322 trees. In-sample labels would be too optimistic: 48.9% within ±15% at T = 1 s, against 41.2% cross-fitted and 41.5% on validation.
+- **Bytes saved is pooled:** 1 − total bytes sent / total bytes of the full tests, which appears to be how TurboTest computes its headline. The mean per test is reported too, and is lower (58.4% vs 78.7% at the chosen threshold), because the head stops fast tests first and they hold most of the bytes.
+- **Threshold rule:** the strictest threshold (step 0.01) that saves at least the bytes that stopping every test at T = 2 s saves. That gives 0.49: 78.7% of bytes saved, with 33.1% of stopped tests over 15% error, against 78.3% and 45.2% for the fixed stop.
+- **Next to TurboTest** (about 92% of bytes at 19% median error, ε = 15): 90.6% of bytes at 18.8% median error, at threshold 0.11. Not a claim to match it: the data, training size, test set and stopping points differ (spec §5.4). At that threshold the head stops nearly every test at its first usable T, and 56.8% of the stops miss by more than 15%.
+- **Not served:** the API's `decision` stays `null`.

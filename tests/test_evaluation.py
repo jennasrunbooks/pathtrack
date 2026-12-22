@@ -206,3 +206,57 @@ def test_no_random_splits_in_source() -> None:
     pattern = re.compile(r"train_test_split|KFold|ShuffleSplit|\.sample\(")
     for path in (ROOT / "src" / "pathtrack").glob("*.py"):
         assert not pattern.search(path.read_text()), path.name
+
+
+# --- Early stopping -----------------------------------------------------------
+
+
+def test_date_folds_keep_each_date_in_one_fold():
+    days = [date(2026, 10, 26) + timedelta(days=i) for i in range(14)]
+    dates = [d for d in reversed(days) for _ in range(3)]
+    folds = ev.date_folds(dates, 5)
+    by_day = {
+        d: {int(f) for f, x in zip(folds, dates, strict=True) if x == d} for d in days
+    }
+    assert all(len(s) == 1 for s in by_day.values())
+    # Consecutive blocks: the fold number never decreases with the date.
+    assert [min(by_day[d]) for d in days] == [0] * 3 + [1] * 3 + [2] * 3 + [3] * 3 + [
+        4
+    ] * 2
+
+
+def test_date_folds_need_enough_dates():
+    with pytest.raises(ValueError, match="distinct dates"):
+        ev.date_folds([date(2026, 10, 26)] * 10, 2)
+
+
+NAN = float("nan")
+# Four tests, T = 1, 2, 3 s: stops at 1 s; excluded at 1 s, stops at 2 s;
+# never confident; stops at 3 s.
+P_WITHIN = [[0.9, 0.9, 0.9], [NAN, 0.7, 0.9], [0.1, 0.2, 0.3], [0.2, 0.4, 0.6]]
+REL_ERR = [[0.10, 0.05, 0.01], [NAN, 0.40, 0.01], [0.9, 0.9, 0.9], [0.5, 0.5, 0.12]]
+SENT = [[10, 20, 30], [NAN, 50, 60], [1, 2, 3], [10, 20, 40]]
+FULL = [100, 200, 400, 100]
+
+
+def test_early_stop_takes_the_first_confident_t():
+    m = ev.early_stop_metrics(P_WITHIN, REL_ERR, SENT, FULL, 0.6)
+    assert m.n == 4
+    assert m.stopped == 0.75
+    assert m.bytes_saved == pytest.approx(1 - (10 + 50 + 400 + 40) / 800)
+    assert m.bytes_saved_mean == pytest.approx((0.9 + 0.75 + 0 + 0.6) / 4)
+    assert m.over_15 == pytest.approx(1 / 3)  # of the stopped tests only
+    assert m.mdre == pytest.approx(0.11)  # median of 0, 0.10, 0.12, 0.40
+    assert m.mdre_stopped == pytest.approx(0.12)
+
+
+def test_early_stop_nothing_stops():
+    m = ev.early_stop_metrics(P_WITHIN, REL_ERR, SENT, FULL, 0.95)
+    assert (m.stopped, m.bytes_saved, m.mdre) == (0, 0, 0)
+    assert np.isnan(m.over_15) and np.isnan(m.mdre_stopped)
+
+
+def test_early_stop_rejects_a_stop_without_an_error():
+    err = [[NAN, 0.1, 0.1], *REL_ERR[1:]]
+    with pytest.raises(ValueError, match="no error"):
+        ev.early_stop_metrics(P_WITHIN, err, SENT, FULL, 0.6)
