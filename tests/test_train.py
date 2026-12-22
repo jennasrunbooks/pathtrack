@@ -217,20 +217,36 @@ def _only_default_models(results: dict[str, Any]) -> train.Reports:
     }
 
 
-def test_default_run_keeps_the_other_models(results: dict[str, Any]) -> None:
+def test_default_run_keeps_the_other_models(
+    results: dict[str, Any], committed_spec: dict[str, Any]
+) -> None:
     reports = _only_default_models(results)
-    assert train.keep_other_models(results, reports) == results["other_models"]
+    previous = train.Previous(results, committed_spec)
+    info = train.keep_other_models(previous, reports, committed_spec)
+    assert info == results["other_models"]
     assert reports == results["sets"]
 
 
-def test_default_run_rejects_stale_scores(results: dict[str, Any]) -> None:
-    reports = _only_default_models(results)
-    reports["test"]["baseline_a"][0]["n"] += 1
+@pytest.mark.parametrize("change", ["baseline_a", "baseline_b", "mean", "countries"])
+def test_default_run_rejects_stale_scores(
+    results: dict[str, Any], committed_spec: dict[str, Any], change: str
+) -> None:
+    reports, spec = _only_default_models(results), copy.deepcopy(committed_spec)
+    if change == "mean":
+        spec["aggregate_mean"][0] *= 1.001
+    elif change == "countries":
+        spec["countries"].reverse()
+    else:
+        reports["test"][change][0]["mdre"] += 0.001
+    before = copy.deepcopy(reports)
     with pytest.raises(RuntimeError, match="--all-models"):
-        train.keep_other_models(results, reports)
+        train.keep_other_models(train.Previous(results, committed_spec), reports, spec)
+    assert reports == before
 
 
-def test_default_run_without_previous_results(results: dict[str, Any]) -> None:
+def test_default_run_without_previous_results(
+    results: dict[str, Any], committed_spec: dict[str, Any]
+) -> None:
     reports = _only_default_models(results)
-    assert train.keep_other_models({}, reports) == {}
+    assert train.keep_other_models(None, reports, committed_spec) == {}
     assert reports == _only_default_models(results)

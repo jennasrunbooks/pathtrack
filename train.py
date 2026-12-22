@@ -99,6 +99,14 @@ class Trained:
         return int(self.model.best_iteration) + 1
 
 
+@dataclass(frozen=True)
+class Previous:
+    """An earlier run's ``results.json`` and ``feature_spec.json``."""
+
+    results: dict[str, Any]
+    spec: dict[str, Any]
+
+
 # --- Features and training ----------------------------------------------------------
 
 
@@ -259,25 +267,49 @@ def _nn_predictor(network: torch.nn.Module, spec: Mapping[str, Any]) -> Predicto
     return lambda table: models.predict(network, nn_inputs([table], spec))
 
 
+def _same_spec(old: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
+    """True if two feature specs agree, up to rounding in the means and stds."""
+    if old.keys() != new.keys():
+        return False
+    for key, value in new.items():
+        if key.endswith(("_mean", "_std")):
+            if len(old[key]) != len(value) or not np.allclose(
+                old[key], value, rtol=1e-6, atol=1e-9
+            ):
+                return False
+        elif old[key] != value:
+            return False
+    return True
+
+
 def keep_other_models(
-    previous: Mapping[str, Any], reports: Reports
+    previous: Previous | None, reports: Reports, spec: Mapping[str, Any]
 ) -> dict[str, dict[str, Any]]:
-    """Copy the other models' scores from ``previous`` results into ``reports``.
+    """Copy the other models' scores from a previous run into ``reports``.
 
     Lets a default run refresh the served model without losing them. Returns their
-    settings. Raises ``RuntimeError`` if baseline A has changed since, because then
-    the data or features did too, and the old scores would no longer be comparable.
+    settings. Raises ``RuntimeError`` if the feature spec, or either baseline's
+    scores on any set, differ from that run: then the data or features changed, and
+    the old scores are no longer comparable. A feature change that leaves every
+    training mean and std as it was, and both baselines, isn't detected.
     """
-    info = previous.get("other_models", {})
-    for set_name, by_model in reports.items() if info else ():
-        old = previous["sets"][set_name]
-        for before, now in zip(old["baseline_a"], by_model["baseline_a"], strict=True):
-            if before["n"] != now["n"] or abs(before["mdre"] - now["mdre"]) > 1e-5:
-                raise RuntimeError(
-                    f"{set_name}: the data or features changed since ridge, the MLP "
-                    "and the GRU were scored. Run train.py --all-models."
-                )
-        by_model.update({name: old[name] for name in info})
+    info = previous.results.get("other_models", {}) if previous else {}
+    if not previous or not info:
+        return {}
+    stale = [] if _same_spec(previous.spec, spec) else ["feature spec"]
+    for set_name, by_model in reports.items():
+        old = previous.results["sets"][set_name]
+        for name in BASELINES:
+            for before, now in zip(old[name], by_model[name], strict=True):
+                if before["n"] != now["n"] or abs(before["mdre"] - now["mdre"]) > 1e-5:
+                    stale.append(f"{name} on {set_name} at T={now['T']:g}s")
+    if stale:
+        raise RuntimeError(
+            "the data or features changed since ridge, the MLP and the GRU were "
+            f"scored ({', '.join(stale)}). Run train.py --all-models."
+        )
+    for set_name, by_model in reports.items():
+        by_model.update({n: previous.results["sets"][set_name][n] for n in info})
     return dict(info)
 
 
@@ -423,13 +455,16 @@ def write_outputs(
     return list(contents)
 
 
-def read_previous(out: Path) -> dict[str, Any]:
-    """The results to keep other models' scores from: ``out``'s, else the repo's."""
+def read_previous(out: Path) -> Previous | None:
+    """The run to keep other models' scores from: ``out``'s, else the repo's."""
     for root in (out, ROOT):
-        path = root / "web" / "results.json"
-        if path.is_file():
-            return json.loads(path.read_text())
-    return {}
+        results = root / "web" / "results.json"
+        spec = root / "models" / "feature_spec.json"
+        if results.is_file() and spec.is_file():
+            return Previous(
+                json.loads(results.read_text()), json.loads(spec.read_text())
+            )
+    return None
 
 
 def print_results(sets: Mapping[str, Mapping[str, list[dict[str, Any]]]]) -> None:
@@ -493,7 +528,7 @@ def main() -> None:
     }
     reports = {name: score(t, predictors) for name, t in tables.items()}
     if not args.all_models:
-        other_info = keep_other_models(read_previous(args.out), reports)
+        other_info = keep_other_models(read_previous(args.out), reports, spec)
     log("scored validation, test and the ASN hold-out")
 
     results = {

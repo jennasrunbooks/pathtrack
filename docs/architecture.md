@@ -92,7 +92,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `models/feature_spec.json` | `train.py` | `predict.py` (feature order, standardization statistics) |
 | `web/results.json` | `train.py` | `predict.py` (`expected_error`, `model_version`), `web/index.html` |
 
-`train.py` (`make train`, under a minute on CPU) writes the three model artifacts together, and nothing if a step fails. `make train-all` (`--all-models`, about 8 minutes) also trains and scores ridge, the MLP and the GRU for the results table. A default run keeps the scores those models already have, and stops with an error if baseline A's scores show that the data or features changed since. `tests/test_train.py` retrains the model and checks that the committed files agree with each other.
+`train.py` (`make train`, under a minute on CPU) writes the three model artifacts together, and nothing if a step fails. `make train-all` (`--all-models`, about 8 minutes) also trains and scores ridge, the MLP and the GRU for the results table. A default run keeps the scores those models already have, and stops with an error if the feature spec or either baseline's scores have changed since. `tests/test_train.py` retrains the model and checks that the committed files agree with each other.
 
 **`models/model.onnx`**: the served XGBoost, one `TreeEnsembleRegressor` node.
 
