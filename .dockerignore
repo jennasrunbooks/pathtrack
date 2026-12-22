@@ -1,0 +1,18 @@
+# Allowlist: nothing enters the build context unless it's named here. That keeps out
+# .git, .env, .venv*, data/, mlruns/, notebook.ipynb, tests/, spike/ and anything
+# added later. A new COPY in the Dockerfile needs a line here.
+*
+
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+!predict.py
+!models/
+!web/
+!examples/
+
+**/__pycache__/
+**/*.py[cod]
+**/.DS_Store

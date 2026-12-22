@@ -162,7 +162,14 @@ docker build -t pathtrack .
 docker run --rm -p 8080:8080 pathtrack
 ```
 
-Then use the same `curl` commands, or open http://localhost:8080/docs. The same image runs on Lambda and Kubernetes.
+From a second terminal:
+
+```bash
+curl -s localhost:8080/healthz
+curl -s -X POST localhost:8080/predict/example/fast
+```
+
+Or open http://localhost:8080/docs. `make docker-build docker-run` does the same build and run. The [Dockerfile](Dockerfile) installs only the runtime dependencies (no PyTorch, XGBoost or pandas), and the same image runs on Lambda and Kubernetes.
 
 ## Deploy
 
