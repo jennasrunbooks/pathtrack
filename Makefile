@@ -84,8 +84,6 @@ train-all: ## Same, plus ridge, the MLP and the GRU for the results table (about
 
 # --- Serving and container (stubs) -------------------------------------------
 
-# Until plan line 9 writes models/model.onnx, use the stub:
-#   PATHTRACK_MODEL=tests/fixtures/stub_model.onnx make serve
 serve: ## Run the API locally on port PORT (default 8080)
 	uv run uvicorn predict:app --port $${PORT:-8080}
 

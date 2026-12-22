@@ -143,11 +143,12 @@ The response (shape shown; values come from the trained model and `web/results.j
 ```json
 {
   "predicted_mbps": 0.0,
-  "elapsed_s": 1.0,
+  "T_s": 2.0,
+  "elapsed_s": 2.8,
   "decision": null,
   "confidence": null,
-  "expected_error": {"median_rel": 0.0, "source": "validation, T=1s"},
-  "bytes_saved_est": 0,
+  "expected_error": {"median_rel": 0.0, "source": "validation, T=2s"},
+  "bytes_saved_est": null,
   "model_version": "..."
 }
 ```

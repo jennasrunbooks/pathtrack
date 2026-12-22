@@ -1,7 +1,7 @@
-"""predict.py: endpoints, strict ndt7 validation, metrics, imports, the stub model.
+"""predict.py: endpoints, the T rule, strict ndt7 validation, examples, metrics.
 
-Runs against the stub ONNX model in ``tests/fixtures/`` (plan line 9 ships the
-real one). No network: FastAPI's ``TestClient`` calls the app in-process.
+Most tests run against the stub ONNX model in ``tests/fixtures/``; the bundled
+examples run against the committed model. No network: FastAPI's ``TestClient`` calls the app in-process.
 """
 
 from __future__ import annotations
@@ -15,15 +15,21 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import onnxruntime as ort
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
 import predict
+from pathtrack import data, features
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
+SPEC_EXAMPLE = json.loads((FIXTURES / "ndt7-spec-example.json").read_text())
+RESULTS = json.loads((ROOT / "web" / "results.json").read_text())
 STUB = FIXTURES / "stub_model.onnx"
-SYNTHETIC = json.loads((ROOT / "examples" / "synthetic.json").read_text())
+SYNTHETIC = json.loads((FIXTURES / "synthetic.json").read_text())
 
 
 @pytest.fixture
@@ -82,6 +88,7 @@ def test_predict_happy_path(client: TestClient) -> None:
     assert r.status_code == 200
     assert r.json() == {
         "predicted_mbps": 42.0,  # the stub's constant
+        "T_s": 2.0,
         "elapsed_s": 2.009,  # latest TCPInfo.ElapsedTime, 2,009,000 µs
         "decision": None,
         "confidence": None,
@@ -105,28 +112,27 @@ def test_predict_accepts_unsorted_messages_and_skips_non_server_ones(
 def test_expected_error_and_version_come_from_results_json(make_client: Any) -> None:
     results = {
         "model_version": "2026.12.24-stub-000000",
-        "expected_error": {"median_rel": 0.21, "source": "validation, T=1s"},
+        "expected_error": {
+            "1": {"median_rel": 0.21, "source": "validation, T=1s"},
+            "2": {"median_rel": 0.12, "source": "validation, T=2s"},
+        },
     }
     client = make_client(results)
     body = client.post("/predict", json=SYNTHETIC).json()
     assert body["model_version"] == results["model_version"]
-    assert body["expected_error"] == results["expected_error"]
+    assert body["expected_error"] == results["expected_error"]["2"]  # T_s is 2
     assert client.get("/healthz").json()["model_version"] == results["model_version"]
 
 
 def test_malformed_results_json_gives_nulls(make_client: Any) -> None:
-    client = make_client({"model_version": 3, "expected_error": {"median_rel": "x"}})
+    client = make_client(
+        {"model_version": 3, "expected_error": {"2": {"median_rel": "x"}}}
+    )
     body = client.post("/predict", json=SYNTHETIC).json()
     assert body["model_version"] is None and body["expected_error"] is None
 
 
-def test_example_synthetic(client: TestClient) -> None:
-    r = client.post("/predict/example/synthetic")
-    assert r.status_code == 200
-    assert r.json() == client.post("/predict", json=SYNTHETIC).json()
-
-
-@pytest.mark.parametrize("name", ["nope", "SYNTHETIC", "synthetic.json", "..%2Fdata"])
+@pytest.mark.parametrize("name", ["nope", "FAST", "fast.json", "..%2Fdata"])
 def test_unknown_example_404(client: TestClient, name: str) -> None:
     r = client.post(f"/predict/example/{name}")
     assert r.status_code == 404
@@ -139,15 +145,220 @@ def test_missing_model_fails_startup(monkeypatch: pytest.MonkeyPatch) -> None:
             pass
 
 
-def test_invalid_example_fails_startup(
+def test_model_with_another_input_width_fails_startup(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    (tmp_path / "broken.json").write_text(json.dumps({"measurements": []}))
+    spec = json.loads(predict.FEATURE_SPEC_PATH.read_text())
+    spec["aggregate_features"].pop()
+    (tmp_path / "spec.json").write_text(json.dumps(spec))
+    monkeypatch.setattr(predict, "FEATURE_SPEC_PATH", tmp_path / "spec.json")
+    monkeypatch.setenv("PATHTRACK_MODEL", str(STUB))
+    with pytest.raises(ValueError, match="aggregate features"):
+        with TestClient(predict.app):
+            pass
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"measurements": []}, id="malformed"),
+        pytest.param(
+            {"measurements": SYNTHETIC["measurements"][:3]}, id="ends-before-1s"
+        ),
+    ],
+)
+def test_invalid_example_fails_startup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, body: object
+) -> None:
+    (tmp_path / "broken.json").write_text(json.dumps(body))
     monkeypatch.setenv("PATHTRACK_MODEL", str(STUB))
     monkeypatch.setenv("PATHTRACK_EXAMPLES", str(tmp_path))
     with pytest.raises(ValueError, match="invalid example"):
         with TestClient(predict.app):
             pass
+
+
+# --- Which T a request uses (spec §6) ---------------------------------------------
+
+
+def body_at(*times_s: float) -> dict[str, Any]:
+    """A body with one server measurement at each time (s), bytes growing with it."""
+    template = next(m for m in SYNTHETIC["measurements"] if "TCPInfo" in m)
+    measurements = []
+    for t in times_s:
+        m = copy.deepcopy(template)
+        m["TCPInfo"]["ElapsedTime"] = round(t * 1e6)
+        m["TCPInfo"]["BytesAcked"] = round(t * 6e6)
+        measurements.append(m)
+    return {"measurements": measurements}
+
+
+@pytest.mark.parametrize(
+    ("latest_s", "T"),
+    [(1.0, 1.0), (1.4, 1.0), (2.0, 2.0), (2.5, 2.0), (3.0, 3.0), (7.0, 3.0)],
+)
+def test_t_is_the_largest_cut_at_or_before_the_latest_measurement(
+    make_client: Any, latest_s: float, T: float
+) -> None:
+    client = make_client(RESULTS)
+    r = client.post("/predict", json=body_at(0.3, 0.6, latest_s))
+    assert r.status_code == 200, r.text
+    assert r.json()["T_s"] == T
+    assert r.json()["elapsed_s"] == latest_s
+    assert r.json()["expected_error"] == RESULTS["expected_error"][f"{T:g}"]
+
+
+def test_latest_measurement_under_1s_422(client: TestClient) -> None:
+    r = client.post("/predict", json=body_at(0.3, 0.6, 0.9))
+    assert r.status_code == 422
+    (error,) = r.json()["detail"]
+    assert error["loc"] == ["body", "measurements"]
+    assert "0.9 s" in error["msg"] and "1 s or later" in error["msg"]
+
+
+@pytest.mark.parametrize("times", [(1.0,), (0.5, 1.4), (2.0,), (1.2, 1.8)])
+def test_fewer_than_2_snapshots_by_t_422(
+    client: TestClient, times: tuple[float, ...]
+) -> None:
+    r = client.post("/predict", json=body_at(*times))
+    assert r.status_code == 422
+    (error,) = r.json()["detail"]
+    assert "at least 2" in error["msg"]
+
+
+def _input(body: dict[str, Any]) -> np.ndarray:
+    """The model input predict.py builds for a body."""
+    request = predict.PredictRequest.model_validate(body)
+    spec = json.loads(predict.FEATURE_SPEC_PATH.read_text())
+    row, _ = predict.request_features(request)
+    return predict.model_input(row, request.country, spec)
+
+
+def test_measurements_after_t_change_nothing() -> None:
+    by_t = body_at(0.3, 0.8)
+    a, b = copy.deepcopy(by_t), copy.deepcopy(by_t)
+    a["measurements"] += body_at(1.1)["measurements"]
+    late = body_at(1.9)["measurements"]
+    late[0]["TCPInfo"].update(BytesAcked=10**9, CAState=4, RTT=900_000)
+    b["measurements"] += late
+    np.testing.assert_array_equal(_input(a), _input(b))
+
+
+# --- Country ----------------------------------------------------------------------
+
+
+def test_country_reaches_the_one_hot() -> None:
+    names = json.loads(predict.FEATURE_SPEC_PATH.read_text())["aggregate_features"]
+
+    def on(country: str | None) -> list[str]:
+        x = _input(SYNTHETIC | {"country": country})[0]
+        return [n for n, v in zip(names, x, strict=True) if "country_" in n and v == 1]
+
+    assert on("US") == ["country_US"]
+    assert on(None) == on("AQ") == ["country_other"]
+
+
+@pytest.mark.parametrize("country", ["us", "USA", "", 1])
+def test_malformed_country_422(client: TestClient, country: object) -> None:
+    r = client.post("/predict", json=SYNTHETIC | {"country": country})
+    assert r.status_code == 422
+
+
+# --- Bundled examples, on the committed model ---------------------------------------
+
+
+@pytest.fixture(scope="module")
+def real_client() -> Iterator[TestClient]:
+    """The app as ``make serve`` starts it: no PATHTRACK_* settings."""
+    with pytest.MonkeyPatch.context() as mp:
+        for name in ("MODEL", "RESULTS", "EXAMPLES"):
+            mp.delenv(f"PATHTRACK_{name}", raising=False)
+        with TestClient(predict.app) as c:
+            yield c
+
+
+@pytest.mark.parametrize("name", ["fast", "slow", "lossy"])
+def test_example_matches_the_training_pipeline(
+    real_client: TestClient, name: str
+) -> None:
+    """Example JSON → API equals committed Parquet → ``train.design`` → ONNX."""
+    train = pytest.importorskip("train")
+    body = json.loads((ROOT / "examples" / f"{name}.json").read_text())
+    only = [("id", "==", body["test_id"])]
+    raw = pd.read_parquet(data.DATA_DIR / data.SNAPSHOTS_FILE, filters=only)
+    test = pd.read_parquet(data.DATA_DIR / data.TESTS_FILE, filters=only).iloc[0]
+    row = features.features_at(
+        data.convert_raw({c: raw[c].to_numpy() for c in data.RAW_TO_CANONICAL}), 2.0
+    )
+    assert isinstance(row, features.Features)
+    table = data.FeatureTable(
+        T=2.0,
+        ids=[body["test_id"]],
+        rows=[row],
+        countries=[test["country"]],
+        y_mbps=[float(test["mean_throughput_mbps"])],
+        n_total=1,
+        n_test_over=0,
+        n_too_few=0,
+    )
+    X = train.design(table, json.loads(predict.FEATURE_SPEC_PATH.read_text()))
+    np.testing.assert_array_equal(_input(body), X)
+
+    session = ort.InferenceSession(str(predict.MODEL_PATH))
+    expected = float(np.exp(train.predict_onnx(session, X)[0]))
+    r = real_client.post(f"/predict/example/{name}")
+    assert r.status_code == 200
+    assert r.json() == real_client.post("/predict", json=body).json()
+    assert r.json()["predicted_mbps"] == pytest.approx(expected, abs=0.006)
+    assert r.json()["T_s"] == 2.0
+    assert r.json()["expected_error"] == RESULTS["expected_error"]["2"]
+    assert r.json()["model_version"] == RESULTS["model_version"]
+
+    # examples/README.md states each test's id and real final throughput.
+    lines = (ROOT / "examples" / "README.md").read_text().splitlines()
+    (line,) = [x for x in lines if x.startswith(f"| `{name}` |")]
+    assert body["test_id"] in line
+    assert f"{test['mean_throughput_mbps']:.1f} Mbps" in line
+
+
+# --- M-Lab's documented message shape (ndt7 spec, "Measurement message") ------------
+
+# TCP_INFO fields the model needs that the spec's example doesn't show.
+BEYOND_SPEC = {"SndCwnd": 10, "TotalRetrans": 0, "CAState": 0, "DeliveryRate": 1234}
+# In the spec's example, but not model inputs, so the API ignores them.
+UNUSED = {"BytesReceived", "BytesSent"}
+
+
+def test_spec_example_field_names_match_the_request_model() -> None:
+    fields = set(predict.TCPInfoBlock.model_fields)
+    spec_fields = set(SPEC_EXAMPLE["TCPInfo"])
+    assert spec_fields - fields == UNUSED
+    assert fields - spec_fields == set(BEYOND_SPEC)
+
+
+def test_spec_example_as_published_422_names_the_missing_fields(
+    client: TestClient,
+) -> None:
+    r = client.post("/predict", json={"measurements": [SPEC_EXAMPLE]})
+    assert r.status_code == 422
+    errors = r.json()["detail"]
+    # Only missing fields: every published value passes the integer rules.
+    assert {e["type"] for e in errors} == {"missing"}
+    assert {e["loc"][-1] for e in errors} == set(BEYOND_SPEC)
+
+
+def test_spec_example_with_the_missing_fields_is_accepted(client: TestClient) -> None:
+    first = copy.deepcopy(SPEC_EXAMPLE)
+    first["TCPInfo"] |= BEYOND_SPEC
+    assert "BBRInfo" not in first
+    predict.PredictRequest.model_validate({"measurements": [first]})
+
+    # The example is one message at 1.2 ms; add the same one at 1 s to predict.
+    second = copy.deepcopy(first)
+    second["TCPInfo"]["ElapsedTime"] = 1_000_000
+    r = client.post("/predict", json={"measurements": [first, second]})
+    assert r.status_code == 200, r.text
+    assert r.json()["T_s"] == 1.0
 
 
 # --- Validation: strict, non-negative integers (QA note on #21) -----------------
@@ -234,7 +445,7 @@ def test_metrics_expose_counters_and_histograms(client: TestClient) -> None:
 
     client.post("/predict", json=SYNTHETIC)
     client.post("/predict", json={})
-    client.post("/predict/example/synthetic")
+    client.post("/predict/example/fast")
     r = client.get("/metrics")
 
     assert r.status_code == 200
