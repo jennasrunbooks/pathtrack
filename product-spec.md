@@ -288,7 +288,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
 
   **Which T a request uses (decided Dec 17):** the largest T in {1, 2, 3} s at or before the latest measurement's `ElapsedTime`; measurements after T are ignored. `T_s` is that cut, and `elapsed_s` is the latest measurement's time. The request is rejected with a 422 and a clear message if the latest measurement is under 1 s, or if fewer than 2 snapshots fall at or before T. These are the training exclusions (Section 3.4), so the API never predicts outside what the model was scored on.
 
-  `decision` and `confidence` are `null` until the early-stop head exists. `expected_error` comes from `web/results.json`, written by `train.py`, never hardcoded; it's the served model's validation error at the request's T.
+  `decision` and `confidence` are `null` until the early-stop head exists. `expected_error` comes from `web/results.json`, written by `train.py`, never hardcoded; it's the served model's validation error at the request's T. `model_version` is the training date, the model name and the first 6 characters of `models/model.onnx`'s SHA-256 (decided Dec 21): a commit hash from a branch disappears in a squash merge, but the file hash can always be checked.
 - **`POST /predict/example/{name}`:** runs a bundled example test (fast, slow, lossy), so reviewers can try it with one `curl` and no payload.
 - **`GET /`:** static results page (`web/index.html` + `web/results.json`).
 - **`GET /healthz`**, **`GET /docs`** (Swagger UI), **`GET /metrics`** (Prometheus: prediction count, inference latency histogram, predicted Mbps histogram).
@@ -352,7 +352,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 ├── notebook.ipynb          # course deliverable (root); the only notebook
 ├── train.py                # course deliverable (root)
 ├── predict.py              # course deliverable (root): FastAPI app
-├── Makefile                # extract, data, train, onnx, serve, test, lint, typecheck, docker-build, docker-run, ecr-push, bootstrap, tf-init, tf-plan, tf-apply, tf-check, helm-lint, kind-up, deploy-kind, loadtest, down
+├── Makefile                # extract, data, train, serve, test, lint, typecheck, docker-build, docker-run, ecr-push, bootstrap, tf-init, tf-plan, tf-apply, tf-check, helm-lint, kind-up, deploy-kind, loadtest, down
 ├── pyproject.toml, uv.lock, .python-version
 ├── sql/extract.sql         # BigQuery extract (run in measurement-lab, via make extract)
 ├── data/
@@ -458,7 +458,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | 6 | M | Notebook: EDA | Section 9 EDA list; baselines A and B by T | Fri Dec 18 | Done (Dec 17) |
 | 7 | M | Notebook: classic models | Ridge, XGBoost tuned; results by T; feature importance. **Gate:** XGBoost beats baseline A at T = 1 s | Sun Dec 20 | Done (Dec 17) |
 | 8 | M (+S) | Notebook: neural networks | MLP + GRU, the variation table, tuning, checkpoints, 3 seeds for the final NN; **S:** MLflow, early-stop head | Wed Dec 23 | Done (Dec 17; S items in #15) |
-| 9 | M | `train.py` + ONNX | Trains the chosen model; ONNX export + parity test; `models/`, `web/results.json`; metric-pinning test | Thu Dec 24 | ☐ |
+| 9 | M | `train.py` + ONNX | Trains the chosen model; ONNX export + parity test; `models/`, `web/results.json`; metric-pinning test | Thu Dec 24 | Done (Dec 21) |
 | 10 | M | `predict.py` + tests | `/predict`, `/predict/example/{name}`, `/`, `/healthz`, `/metrics`; Pydantic models; API smoke tests; `examples/` | Fri Dec 25 | ☐ |
 | 11 | M | Container | `Dockerfile` (uv, no `train` group, Lambda Web Adapter); CI image build; `make docker-build docker-run`; local test on the Mac | Fri Dec 25 | ☐ |
 | 12 | M (+S) | **Lambda deploy** | Terraform in `terraform/` (`us-east-1`; `pt-` ECR, Lambda, Function URL, logs, budget); Jenna applies; live Function URL; screenshot. **Hard gate:** working by Sat Dec 26. **S:** ACM certificate + CloudFront + Namecheap CNAMEs for `pathtrack.jennasrunbooks.com` | Sat Dec 26 | ☐ |

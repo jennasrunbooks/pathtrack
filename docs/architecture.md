@@ -39,6 +39,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `snapshots_from_ndt7(measurements)` | list of ndt7 server measurements (`TCPInfo`, `BBRInfo` blocks; µs, bytes/s) | `Snapshots`, identical to the Parquet path (parity test) |
 | `ended_by(tests, T)` | tests DataFrame, T in s | bool array: the test was over at T (final time ≤ T), so it's excluded at T |
 | `features_table(tests, snaps_by_id, T)` | tests of one split, `dict[id, Snapshots]`, T in s | `FeatureTable`: kept `ids`, `rows` (`Features`), `countries`, `y_mbps`, and the counts `n_total`, `n_test_over`, `n_too_few` (`.exclusions` for `report_by_t`) |
+| `bytes_sent(table, tests, snaps_by_id)` | a `FeatureTable`, its split's tests, snapshots | `(bytes acknowledged at the last snapshot ≤ T, final bytes)` per kept test. For reporting only |
 | `countries_of(tests)` | tests DataFrame | one country code (or `None`) per test, for `fit_feature_spec` |
 
 **`pathtrack.features`** (NumPy and the standard library only; a test checks the imports)
@@ -59,6 +60,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 
 | Function / name | Input | Output |
 |---|---|---|
+| `baseline_a(aggregates)`, `baseline_b(aggregates)` | raw (not standardized) `Features.aggregate` rows, `(n, 26)` | Mbps, `(n,)`: throughput so far, and BBR's bandwidth estimate. B falls back to A where BBR has no estimate yet |
 | `NNConfig` | | one network variation (spec §5.2): `kind` (`"mlp"` or `"gru"`), `size` (dense width or GRU hidden size), `extra_layer`, `dropout`, `lr` (Adam), `huber_delta`, plus `batch_size`, `max_epochs`, `patience` |
 | `MLP`, `GRUNet` | encoded aggregates `(batch, n_agg)`; or padded sequences `(batch, len, 19)` + lengths + static inputs (`T`, country one-hot) | `log(Mbps)`, `(batch,)`. The GRU runs a packed sequence, so padding never reaches it |
 | `NNData`, `pad_sequences(seqs)` | encoded rows of one set | aligned float32 arrays: `y`, `agg`, zero-padded `seq` + `lengths`, `static` |
@@ -79,6 +81,9 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `report_by_t(per_t)` | `{T: (y_true_mbps, y_pred_mbps, ExclusionCounts)}` | one dict per T: the metrics plus `n_test_over`, `n_too_few` and their shares |
 | `date_folds(dates, n_folds)` | one `datetime.date` per row | fold number per row, for cross-fitting on train: blocks of consecutive dates, so a date never spans two folds |
 | `early_stop_metrics(p_within, rel_err, bytes_at_t, final_bytes, threshold)` | `(n_tests, n_T)` arrays, NaN where excluded at T; bytes per full test | `EarlyStopMetrics` for stopping at the first T with `p_within >= threshold`: share stopped, bytes saved (pooled and mean per test), share of stopped tests with error > 15%, median relative error |
+| `throughput_buckets(y_true_mbps)` | final Mbps | each test's `THROUGHPUT_BUCKETS` label: `<10`, `10-100`, `100-500`, `>500` |
+| `report_by_group(y_true_mbps, y_pred_mbps, group_of, groups)` | arrays in Mbps, each test's group, the groups to report | one dict per group with tests: `group` plus the metrics |
+| `bytes_share(bytes_at_t, final_bytes)` | bytes per test | `median_share` (median of each test's share) and `share_of_total` (all bytes by T / all final bytes) |
 
 ## Artifacts
 
@@ -89,7 +94,36 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `models/feature_spec.json` | `train.py` | `predict.py` (feature order, standardization statistics) |
 | `web/results.json` | `train.py` | `predict.py` (`expected_error`, `model_version`), `web/index.html` |
 
-_TBD (plan line 9): schemas of `feature_spec.json` and `results.json`._
+`train.py` (`make train`, under a minute on CPU) writes the three model artifacts together, and nothing if a step fails. `make train-all` (`--all-models`, about 8 minutes) also trains and scores ridge, the MLP and the GRU for the results table. A default run keeps the scores those models already have, and stops with an error if the feature spec or either baseline's scores have changed since. `tests/test_train.py` retrains the model and checks that the committed files agree with each other.
+
+**`models/model.onnx`**: the served XGBoost, one `TreeEnsembleRegressor` node.
+
+- input `x`: float32 `(batch, 57)`, the `aggregate` vector from `features.encode`
+- output `log_mbps`: float32 `(batch, 1)`, natural log of the predicted Mbps
+
+**`models/feature_spec.json`**: the dict from `fit_feature_spec`, fitted on the training split.
+
+| Key | Content |
+|---|---|
+| `version`, `T_values`, `min_snapshots` | spec version; the cuts, s; fewest snapshots a row needs |
+| `sequence_features`, `sequence_mean`, `sequence_std` | 19 names in order, with their standardization statistics |
+| `aggregate_features`, `aggregate_mean`, `aggregate_std` | the 57 model inputs in order (26 aggregates, 30 countries, `country_other`), with their statistics |
+| `countries` | top 30 country codes by training tests |
+| `n_train_rows`, `n_train_tests` | training rows (one per test and T) and distinct tests |
+
+**`web/results.json`**: errors are fractions (0.21 = 21%).
+
+| Key | Content |
+|---|---|
+| `model_version` | `<UTC training date>-xgb-<hash>`: the first 6 characters of the SHA-256 of `models/model.onnx`. A test recomputes it from the committed file |
+| `expected_error` | keyed by T (`"1"`, `"2"`, `"3"`): `{"median_rel", "source"}`, the served model's validation MdRE. `predict.py` picks the entry for the request's T (plan line 10) |
+| `model` | name, hyperparameters, `n_trees` kept by early stopping, `n_train_rows` |
+| `other_models` | `ridge`, `mlp`, `gru`: their settings, and the networks' best epoch |
+| `trained_on` | platform, Python and XGBoost versions of the last run, for the served model |
+| `asn_holdout` | `HoldoutSummary`: tests, ASNs, the largest ASN and its share |
+| `sets` | `validation`, `test`, `asn_holdout`, `asn_holdout_ex_largest` → `served`, `baseline_a`, `baseline_b`, `ridge`, `mlp`, `gru` → the rows of `evaluation.report_by_t`, one per T |
+| `test_breakdowns` | test split only: `by_throughput_mbps` and `by_country` (the 10 countries with the most test-split tests) → `served`, `baseline_a` → one row per T and `group` |
+| `bytes_sent` | per set, one row per T: `median_share` and `share_of_total` of the full test's bytes, over the `n` tests kept at T |
 
 ## Serving
 
