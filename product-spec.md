@@ -262,7 +262,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
 
 **Compared with TurboTest** (a separate paragraph in README "Results", not a row in the table above). TurboTest decides per test when to stop, and reports its error wherever it stopped, so its headline can't sit next to a fixed-T column. The fair comparison is **bytes saved against error**:
 - their headline (about 92% of bytes saved at 19% median relative error, ε = 15) next to the early-stop head's bytes saved and error at the same tolerance
-- the setup differences: raw TCP_INFO at 100 ms windows vs. the public `ndt7` table at about 370 ms; about 800k vs. about 110k training tests; adaptive stopping vs. fixed T
+- the setup differences: raw TCP_INFO at 100 ms windows vs. the public `ndt7` table at about 370 ms; about 800k vs. about 50,500 training tests (of 112,000 in the whole sample); adaptive stopping vs. fixed T
 - if the early-stop head is cut, the paragraph gives their numbers and the differences, and says plainly there's no like-for-like figure
 
 ---

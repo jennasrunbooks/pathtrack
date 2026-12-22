@@ -365,6 +365,31 @@ def bytes_sent(
     return np.asarray(by_t), final.to_numpy(dtype=np.float64)
 
 
+def bytes_at_exactly_t(
+    table: FeatureTable, tests: pd.DataFrame, snaps_by_id: Mapping[str, Snapshots]
+) -> np.ndarray:
+    """Estimated bytes acknowledged at exactly T, per test kept in ``table``.
+
+    A straight line in time from the last snapshot at or before T to the next
+    snapshot, or to the end of the test (``final_elapsed_s``,
+    ``final_bytes_acked``) where the data has no later one. That is always the
+    case at T = 3 s, because the data stops there. :func:`bytes_sent` counts only
+    up to the last snapshot, so it understates what a stop at T sends.
+
+    It reads past T: for reporting only, never a feature.
+    """
+    ends = tests.set_index("id")[["final_elapsed_s", "final_bytes_acked"]]
+    ends = ends.loc[table.ids].to_numpy(dtype=np.float64)
+    estimates = []
+    for test_id, (end_s, end_bytes) in zip(table.ids, ends, strict=True):
+        t, acked = (snaps_by_id[test_id][k] for k in ("t_s", "bytes_acked"))
+        i = int(np.searchsorted(t, table.T, side="right"))  # first snapshot after T
+        next_s, next_bytes = (t[i], acked[i]) if i < len(t) else (end_s, end_bytes)
+        part = (table.T - t[i - 1]) / (next_s - t[i - 1])
+        estimates.append(acked[i - 1] + part * (next_bytes - acked[i - 1]))
+    return np.asarray(estimates, dtype=np.float64)
+
+
 def _country(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 

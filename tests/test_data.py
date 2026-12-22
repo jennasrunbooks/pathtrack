@@ -225,3 +225,40 @@ def test_bytes_sent_uses_the_last_snapshot_at_or_before_t() -> None:
         s = snaps[test_id]
         assert sent == s["bytes_acked"][s["t_s"] <= 2.0].max()
         assert total == finals[test_id]
+
+
+def test_bytes_at_exactly_t_interpolates_to_the_next_snapshot_or_the_end() -> None:
+    """A straight line to the next snapshot, or to the end of the test."""
+
+    def snaps(t_s: list[float], acked: list[float]) -> dict[str, np.ndarray]:
+        zeros = {f: np.zeros(len(t_s)) for f in SNAPSHOT_FIELDS}
+        return zeros | {"t_s": np.array(t_s), "bytes_acked": np.array(acked)}
+
+    tests = pd.DataFrame(
+        {
+            "id": ["between", "on_t", "no_later"],
+            "final_elapsed_s": [10.0, 10.0, 10.0],
+            "final_bytes_acked": [9_000, 9_000, 9_000],
+        }
+    )
+    by_id = {
+        "between": snaps([0.4, 1.8, 2.6], [100, 1_000, 5_000]),
+        "on_t": snaps([0.5, 2.0, 2.5], [100, 1_000, 5_000]),
+        "no_later": snaps([0.5, 1.0], [100, 1_000]),
+    }
+    # Not in the tests' order, so the end of each test must be looked up by id.
+    table = data.FeatureTable(T=2.0, ids=["no_later", "between", "on_t"])
+    got = data.bytes_at_exactly_t(table, tests, by_id)
+    # 1,000 + 1/9 of 8,000; 1,000 + 0.2/0.8 of 4,000; the snapshot itself.
+    assert got == pytest.approx([1_000 + 8_000 / 9, 2_000, 1_000])
+
+
+def test_bytes_at_exactly_t_is_between_bytes_sent_and_the_full_test() -> None:
+    tests = data.load_tests(MINI, check=False)
+    snaps = data.snapshots_by_test(data.load_snapshots(MINI, check=False))
+    for T in (1.0, 2.0, 3.0):
+        table = data.features_table(tests, snaps, T)
+        last, final = data.bytes_sent(table, tests, snaps)
+        at_t = data.bytes_at_exactly_t(table, tests, snaps)
+        assert len(at_t) == len(table.ids) > 0
+        assert (last <= at_t).all() and (at_t <= final).all()

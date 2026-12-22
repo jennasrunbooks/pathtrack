@@ -1,14 +1,17 @@
 """train.py: ONNX parity, metric pinning, and the committed artifacts agreeing.
 
-These tests retrain the served model on the committed data (about 30 s), reading
-the training and validation splits only. The test split and the ASN hold-out are
-scored by ``train.py`` and nowhere else.
+These tests retrain the served model and the early-stop classifier on the committed
+data (about a minute), reading the training and validation splits only. The test
+split and the ASN hold-out are scored by ``train.py`` and nowhere else.
 
 **Pinning tolerances.** ``web/results.json`` names the platform it was made on
 (``trained_on``; Linux aarch64). Retraining there gives the same numbers;
 elsewhere XGBoost's floating-point sums can pick slightly different trees, so
 retrained MdRE may differ by up to ``RETRAIN_TOL``. The committed ONNX file is
-fixed, so scoring it again must agree to ``SCORE_TOL`` on any platform.
+fixed, so scoring it again must agree to ``SCORE_TOL`` on any platform. The
+early-stop classifier works the same way: retrained figures may differ from the
+notebook's by ``train.STOP_TOLERANCE``, the committed ones by ``NOTEBOOK_TOL``, and
+scoring the committed ``stop.onnx`` again must agree to ``SCORE_TOL``.
 
 Ridge, the MLP and the GRU are not retrained here (minutes, and CI must not train
 networks). Their committed validation scores are compared with the notebook's.
@@ -26,7 +29,9 @@ from typing import Any
 
 import numpy as np
 import onnxruntime as ort
+import pandas as pd
 import pytest
+import xgboost as xgb
 
 import train
 from pathtrack import data, evaluation, features
@@ -51,7 +56,27 @@ MODELS = ["served", "baseline_a", "baseline_b", "ridge", "mlp", "gru"]
 @dataclass(frozen=True)
 class Retrained:
     trained: train.Trained
+    stop: xgb.XGBClassifier
     validation: train.Tables
+    validation_tests: pd.DataFrame
+    snaps_by_id: dict[str, features.Snapshots]
+
+    def stop_policies(
+        self,
+        model: ort.InferenceSession,
+        stop: ort.InferenceSession,
+        spec: dict[str, Any],
+    ) -> dict[str, dict[str, Any]]:
+        """Validation early-stop figures from two ONNX models."""
+        return train.stop_policies(
+            train.stop_inputs(
+                self.validation,
+                self.validation_tests,
+                self.snaps_by_id,
+                train.served_predictor(model, spec),
+                lambda table: train.predict_stop_onnx(stop, train.design(table, spec)),
+            )
+        )
 
 
 @pytest.fixture(scope="module")
@@ -70,12 +95,24 @@ def committed_session() -> ort.InferenceSession:
 
 
 @pytest.fixture(scope="module")
+def committed_stop() -> ort.InferenceSession:
+    return _session((ROOT / "models" / "stop.onnx").read_bytes())
+
+
+@pytest.fixture(scope="module")
 def retrained() -> Retrained:
     sets = evaluation.split(data.load_tests())
     snaps_by_id = data.snapshots_by_test(data.load_snapshots())
     train_tables = train.tables_by_t(sets["train"], snaps_by_id)
     validation = train.tables_by_t(sets["validation"], snaps_by_id)
-    return Retrained(train.fit(sets["train"], train_tables, validation), validation)
+    trained = train.fit(sets["train"], train_tables, validation)
+    return Retrained(
+        trained=trained,
+        stop=train.fit_stop(trained, sets["train"], train_tables, validation),
+        validation=validation,
+        validation_tests=sets["validation"],
+        snaps_by_id=snaps_by_id,
+    )
 
 
 def _session(model: bytes) -> ort.InferenceSession:
@@ -250,3 +287,120 @@ def test_default_run_without_previous_results(
     reports = _only_default_models(results)
     assert train.keep_other_models(None, reports, committed_spec) == {}
     assert reports == _only_default_models(results)
+
+
+# --- The early-stop classifier --------------------------------------------------
+
+
+def test_stop_onnx_matches_xgboost(retrained: Retrained) -> None:
+    """ONNX Runtime vs the original classifier on a fixed batch from every T."""
+    X = np.concatenate(
+        [
+            train.design(t, retrained.trained.spec)[:PARITY_ROWS]
+            for t in retrained.validation.values()
+        ]
+    )
+    session = _session(train.export_stop_onnx(retrained.stop))
+    gap = train.stop_parity_gap(retrained.stop, session, X)
+    assert gap <= train.PARITY_TOLERANCE
+    p = train.predict_stop_onnx(session, X)
+    assert 0 < p.min() < p.max() < 1
+    # One row at a time, as an API would call it.
+    assert train.predict_stop_onnx(session, X[:1]) == pytest.approx(p[:1], abs=1e-4)
+
+
+def test_retrained_stop_matches_the_notebook(retrained: Retrained) -> None:
+    trained = retrained.trained
+    policies = retrained.stop_policies(
+        _session(train.export_onnx(trained)),
+        _session(train.export_stop_onnx(retrained.stop)),
+        trained.spec,
+    )
+    assert train.check_stop_validation(policies) <= train.STOP_TOLERANCE
+
+
+def test_committed_stop_gives_the_committed_results(
+    retrained: Retrained,
+    results: dict[str, Any],
+    committed_session: ort.InferenceSession,
+    committed_stop: ort.InferenceSession,
+    committed_spec: dict[str, Any],
+) -> None:
+    """stop.onnx and results.json come from the same run."""
+    policies = retrained.stop_policies(
+        committed_session, committed_stop, committed_spec
+    )
+    pinned = results["early_stop"]["sets"]["validation"]
+    assert list(policies) == list(pinned)
+    for name, row in policies.items():
+        assert row == pytest.approx(pinned[name], abs=SCORE_TOL), name
+
+
+def test_committed_stop_results_match_the_notebook(results: dict[str, Any]) -> None:
+    pinned = results["early_stop"]["sets"]["validation"]
+    assert train.check_stop_validation(pinned) <= NOTEBOOK_TOL
+
+
+def test_check_stop_validation_rejects_a_different_result(
+    results: dict[str, Any],
+) -> None:
+    policies = copy.deepcopy(results["early_stop"]["sets"]["validation"])
+    policies["head_0.49"]["bytes_saved_at_t"] -= 2 * train.STOP_TOLERANCE
+    with pytest.raises(RuntimeError, match=r"head_0\.49 bytes_saved_at_t"):
+        train.check_stop_validation(policies)
+
+
+def test_stop_results_schema(results: dict[str, Any]) -> None:
+    early = results["early_stop"]
+    assert early["model"]["params"] == train.STOP_PARAMS
+    assert train.STOP_THRESHOLDS == (0.49, 0.11)  # chosen on validation; fixed
+    assert list(early["sets"]) == SETS
+    for name, policies in early["sets"].items():
+        assert list(policies) == list(train.STOP_NOTEBOOK)
+        for row in policies.values():
+            assert row["n"] == results["sets"][name]["served"][0]["n_total"]
+            # A stop at T sends at least what the last snapshot before T shows.
+            assert 0 < row["bytes_saved_at_t"] < row["bytes_saved"] < 1
+        # A fixed T stops the tests kept at T, at the served model's error.
+        for served in results["sets"][name]["served"]:
+            fixed = policies[f"fixed_{served['T']:g}s"]
+            assert fixed["mdre_stopped"] == pytest.approx(served["mdre"], abs=2e-6)
+            assert fixed["stopped"] == pytest.approx(
+                served["n"] / served["n_total"], abs=2e-6
+            )
+
+
+def test_stop_by_throughput_adds_up(results: dict[str, Any]) -> None:
+    """The buckets add up to the test split's row at the same threshold."""
+    early = results["early_stop"]
+    by_speed = early["test_by_throughput_mbps"]
+    total = early["sets"]["test"][f"head_{by_speed['threshold']:g}"]
+    groups = by_speed["groups"]
+    assert by_speed["threshold"] == train.STOP_THRESHOLDS[0]
+    assert [g["group"] for g in groups] == list(evaluation.THROUGHPUT_BUCKETS)
+    assert sum(g["n"] for g in groups) == total["n"]
+    assert sum(g["share_of_bytes"] for g in groups) == pytest.approx(1, abs=1e-5)
+    stops = [g["n"] * g["stopped"] for g in groups]
+    assert sum(stops) / total["n"] == pytest.approx(total["stopped"], abs=1e-5)
+    misses = sum(s * (g["over_15"] or 0) for s, g in zip(stops, groups, strict=True))
+    assert misses / sum(stops) == pytest.approx(total["over_15"], abs=1e-5)
+    for key in ("bytes_saved", "bytes_saved_at_t"):
+        saved = sum(g["share_of_bytes"] * g[key] for g in groups)
+        assert saved == pytest.approx(total[key], abs=1e-5)
+
+
+def test_stop_metrics_without_a_stop_are_json_safe() -> None:
+    x = train.StopInputs(
+        y_mbps=np.array([5.0, 50.0]),
+        final_bytes=np.array([10.0, 30.0]),
+        p_within=np.array([[0.1, 0.2, 0.3], [0.1, 0.9, 0.9]]),
+        rel_err=np.array([[0.5, 0.5, 0.5], [0.5, 0.2, 0.1]]),
+        bytes_last=np.array([[1.0, 2.0, 3.0], [3.0, 6.0, 9.0]]),
+        bytes_at_t=np.array([[2.0, 3.0, 4.0], [4.0, 9.0, 12.0]]),
+    )
+    slow, fast = train.stop_by_throughput(x, 0.49)
+    assert (slow["group"], slow["stopped"], slow["over_15"]) == ("<10", 0, None)
+    assert (fast["group"], fast["stopped"], fast["over_15"]) == ("10-100", 1, 1)
+    assert (fast["bytes_saved"], fast["bytes_saved_at_t"]) == pytest.approx((0.8, 0.7))
+    assert (slow["share_of_bytes"], fast["share_of_bytes"]) == (0.25, 0.75)
+    json.dumps(slow, allow_nan=False)

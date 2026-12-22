@@ -79,7 +79,7 @@ data: ## Verify the committed Parquet against SHA256SUMS
 
 # --- Model ----------------------------------------------------------------------
 
-train: ## Train the chosen model, export ONNX, write models/ + web/results.json
+train: ## Train the served model + early-stop classifier, write models/ + web/results.json
 	uv run --group train python train.py
 
 train-all: ## Same, plus ridge, the MLP and the GRU for the results table (about 8 min)
