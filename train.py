@@ -11,14 +11,18 @@ predicting ``log(Mbps)``. Steps:
 1. Load the committed Parquet and split it by network and time.
 2. Fit the feature spec and the model on the training split; early stopping picks
    the number of trees on validation.
-3. Export to ONNX and check ONNX Runtime against XGBoost on every validation row.
-4. Score the served model and both baselines on validation, the test split and the
+3. Train the early-stop classifier (notebook section 5): the probability that the
+   model's error at T is within ±15%. It isn't served yet.
+4. Export both to ONNX and check ONNX Runtime against XGBoost on every validation
+   row. Check the classifier's validation figures against the notebook's.
+5. Score the served model and both baselines on validation, the test split and the
    ASN hold-out. This is the only place a trained model is scored on the last two;
    nothing is chosen from them. ``--all-models`` also trains and scores ridge, the
    MLP and the GRU with their tuned settings; a default run keeps the scores they
-   already have in ``web/results.json``.
-5. Write ``models/model.onnx``, ``models/feature_spec.json`` and
-   ``web/results.json``. Nothing is written if an earlier step fails.
+   already have in ``web/results.json``. The early-stop classifier is scored on the
+   same sets, at two thresholds chosen on validation.
+6. Write ``models/model.onnx``, ``models/stop.onnx``, ``models/feature_spec.json``
+   and ``web/results.json``. Nothing is written if an earlier step fails.
 
 Features, splits and metrics all come from the ``pathtrack`` package.
 """
@@ -71,6 +75,58 @@ MODEL_NAME = "xgb"
 SERVED = "served"  # the served model's key in results.json
 INPUT_NAME, OUTPUT_NAME = "x", "log_mbps"
 PARITY_TOLERANCE = 1e-4  # max |ONNX − XGBoost|, in log(Mbps)
+
+# The early-stop classifier (notebook section 5, docs/decisions.md Dec 21): the
+# regressor's settings, with early stopping on validation log loss.
+STOP_PARAMS: dict[str, Any] = XGB_PARAMS | {
+    "objective": "binary:logistic",
+    "eval_metric": "logloss",
+}
+STOP_OUTPUT_NAME = "probabilities"
+CROSSFIT_FOLDS = 5
+# Both chosen on validation, and fixed: saves the bytes of a fixed T = 2 s; and
+# the most bytes at a median error of at most 19% (TurboTest's headline error).
+STOP_THRESHOLDS = (0.49, 0.11)
+# Validation figures from notebook section 5.2 and, for bytes_saved_at_t,
+# docs/decisions.md (Dec 21), rounded to 0.1 points. Keys as in stop_policies().
+STOP_NOTEBOOK: dict[str, dict[str, float]] = {
+    "head_0.49": {
+        "stopped": 0.697,
+        "bytes_saved": 0.787,
+        "bytes_saved_at_t": 0.764,
+        "over_15": 0.331,
+        "mdre": 0.043,
+    },
+    "head_0.11": {
+        "stopped": 0.985,
+        "bytes_saved": 0.906,
+        "bytes_saved_at_t": 0.881,
+        "over_15": 0.568,
+        "mdre": 0.188,
+    },
+    "fixed_1s": {
+        "stopped": 0.913,
+        "bytes_saved": 0.871,
+        "bytes_saved_at_t": 0.848,
+        "over_15": 0.585,
+        "mdre": 0.173,
+    },
+    "fixed_2s": {
+        "stopped": 0.987,
+        "bytes_saved": 0.783,
+        "bytes_saved_at_t": 0.756,
+        "over_15": 0.452,
+        "mdre": 0.123,
+    },
+    "fixed_3s": {
+        "stopped": 0.976,
+        "bytes_saved": 0.654,
+        "bytes_saved_at_t": 0.627,
+        "over_15": 0.383,
+        "mdre": 0.092,
+    },
+}
+STOP_TOLERANCE = 0.01  # 1 percentage point; other platforms grow other trees
 
 # The other models' tuned settings (docs/decisions.md, Dec 17), for --all-models.
 # The networks use 2 threads, as in the notebook, so results match it.
@@ -155,6 +211,45 @@ def fit(train_tests: pd.DataFrame, train: Tables, validation: Tables) -> Trained
     return Trained(model=model, spec=spec)
 
 
+# --- The early-stop classifier ------------------------------------------------------
+
+
+def _within_15(y_log: np.ndarray, pred_log: np.ndarray) -> np.ndarray:
+    """1 where a prediction is within ±15% of the final Mbps, else 0."""
+    rel = evaluation.relative_errors(np.exp(y_log), np.exp(pred_log))
+    return (rel <= evaluation.WITHIN).astype(int)
+
+
+def fit_stop(
+    trained: Trained, train_tests: pd.DataFrame, train: Tables, validation: Tables
+) -> xgb.XGBClassifier:
+    """Fit the classifier of "the regressor's error at T is within ±15%".
+
+    Training labels come from cross-fitted predictions (each block of dates is
+    predicted by a regressor trained on the other blocks), because the regressor's
+    errors on its own training rows are too small. Early-stops on validation.
+    """
+    X, y = stacked(train, trained.spec)
+    X_val, y_val = stacked(validation, trained.spec)
+    date_of = dict(zip(train_tests["id"], train_tests["date"], strict=True))
+    fold = evaluation.date_folds(
+        [date_of[i] for T in features.T_VALUES for i in train[T].ids], CROSSFIT_FOLDS
+    )
+    # The regressor's settings and number of trees, with nothing to early-stop on.
+    params = {k: v for k, v in XGB_PARAMS.items() if k != "early_stopping_rounds"}
+    params["n_estimators"] = trained.n_trees
+    crossfit = np.empty(len(y))
+    for k in range(CROSSFIT_FOLDS):
+        held = fold == k
+        model = xgb.XGBRegressor(**params).fit(X[~held], y[~held])
+        crossfit[held] = model.predict(X[held])
+
+    stop = xgb.XGBClassifier(**STOP_PARAMS)
+    val_labels = _within_15(y_val, trained.model.predict(X_val))
+    stop.fit(X, _within_15(y, crossfit), eval_set=[(X_val, val_labels)], verbose=False)
+    return stop
+
+
 # --- ONNX ---------------------------------------------------------------------------
 
 
@@ -178,6 +273,35 @@ def export_onnx(trained: Trained) -> bytes:
                 node.output[i] = OUTPUT_NAME
     onnx.checker.check_model(proto)
     return proto.SerializeToString()
+
+
+def export_stop_onnx(stop: xgb.XGBClassifier) -> bytes:
+    """The classifier as ONNX: ``x`` float32 ``(batch, n)`` → ``probabilities``.
+
+    ``probabilities`` is ``(batch, 2)``; column 1 is P(error within ±15%). The
+    converter's other output, ``label``, applies a 0.5 cut we don't use.
+    """
+    proto = convert_xgboost(
+        stop,
+        name="pathtrack_stop",
+        initial_types=[(INPUT_NAME, FloatTensorType([None, stop.n_features_in_]))],
+    )
+    onnx.checker.check_model(proto)
+    return proto.SerializeToString()
+
+
+def predict_stop_onnx(session: ort.InferenceSession, X: np.ndarray) -> np.ndarray:
+    """P(error within ±15%) per row of ``X`` (float32), from ONNX Runtime."""
+    out = session.run([STOP_OUTPUT_NAME], {INPUT_NAME: X})[0]
+    return np.asarray(out, dtype=np.float64)[:, 1]
+
+
+def stop_parity_gap(
+    stop: xgb.XGBClassifier, session: ort.InferenceSession, X: np.ndarray
+) -> float:
+    """Largest ``|ONNX Runtime − XGBoost|`` over the rows of ``X``, as probability."""
+    expected = stop.predict_proba(X)[:, 1]
+    return float(np.max(np.abs(predict_stop_onnx(session, X) - expected)))
 
 
 def predict_onnx(session: ort.InferenceSession, X: np.ndarray) -> np.ndarray:
@@ -401,6 +525,128 @@ def bytes_by_t(
     ]
 
 
+@dataclass(frozen=True)
+class StopInputs:
+    """One set's early-stop inputs: a row per test, a column per T.
+
+    NaN where the test is excluded at T. Bytes are counted at the last snapshot
+    at or before T (``bytes_last``) and estimated at exactly T (``bytes_at_t``).
+    """
+
+    y_mbps: np.ndarray  # (n_tests,), final throughput
+    final_bytes: np.ndarray  # (n_tests,)
+    p_within: np.ndarray
+    rel_err: np.ndarray
+    bytes_last: np.ndarray
+    bytes_at_t: np.ndarray
+
+
+def stop_inputs(
+    tables: Tables,
+    tests: pd.DataFrame,
+    snaps_by_id: Mapping[str, features.Snapshots],
+    served: Predictor,
+    p_within: Predictor,
+) -> StopInputs:
+    """Predictions, errors and bytes of every test in ``tests`` at every T.
+
+    ``p_within`` returns the classifier's probability per kept row.
+    """
+    row_of = {test_id: i for i, test_id in enumerate(tests["id"])}
+    shape = (len(tests), len(features.T_VALUES))
+    p, err, last, at_t = (np.full(shape, np.nan) for _ in range(4))
+    for col, T in enumerate(features.T_VALUES):
+        table = tables[T]
+        rows = [row_of[i] for i in table.ids]
+        p[rows, col] = p_within(table)
+        err[rows, col] = evaluation.relative_errors(table.y_mbps, np.exp(served(table)))
+        last[rows, col] = data.bytes_sent(table, tests, snaps_by_id)[0]
+        at_t[rows, col] = data.bytes_at_exactly_t(table, tests, snaps_by_id)
+    return StopInputs(
+        y_mbps=tests["mean_throughput_mbps"].to_numpy(dtype=np.float64),
+        final_bytes=tests["final_bytes_acked"].to_numpy(dtype=np.float64),
+        p_within=p,
+        rel_err=err,
+        bytes_last=last,
+        bytes_at_t=at_t,
+    )
+
+
+def _stop_metrics(
+    x: StopInputs, p: np.ndarray, threshold: float, rows: np.ndarray | slice
+) -> dict[str, Any]:
+    """``evaluation.early_stop_metrics`` over ``rows``, with bytes both ways."""
+    last, at_t = (
+        asdict(
+            evaluation.early_stop_metrics(
+                p[rows], x.rel_err[rows], sent[rows], x.final_bytes[rows], threshold
+            )
+        )
+        for sent in (x.bytes_last, x.bytes_at_t)
+    )
+    out = last | {f"{k}_at_t": at_t[k] for k in ("bytes_saved", "bytes_saved_mean")}
+    # No test stopped: the shares and errors of stopped tests don't exist.
+    return {k: None if v != v else v for k, v in out.items() if k != "threshold"}
+
+
+def stop_policies(x: StopInputs) -> dict[str, dict[str, Any]]:
+    """Each early-stop threshold next to stopping every test at a fixed T.
+
+    A test that is excluded at the fixed T runs to the end.
+    """
+    everything = slice(None)
+    out = {
+        f"head_{th:g}": {
+            "threshold": th,
+            **_stop_metrics(x, x.p_within, th, everything),
+        }
+        for th in STOP_THRESHOLDS
+    }
+    for col, T in enumerate(features.T_VALUES):
+        always = np.full_like(x.p_within, np.nan)
+        always[~np.isnan(x.rel_err[:, col]), col] = 1.0
+        out[f"fixed_{T:g}s"] = {"T": T, **_stop_metrics(x, always, 0.5, everything)}
+    return out
+
+
+def stop_by_throughput(x: StopInputs, threshold: float) -> list[dict[str, Any]]:
+    """The head at ``threshold`` within each final-throughput bucket.
+
+    ``share_of_bytes`` is the bucket's part of all the bytes the full tests sent.
+    """
+    group_of = np.asarray(evaluation.throughput_buckets(x.y_mbps))
+    return [
+        {
+            "group": group,
+            **_stop_metrics(x, x.p_within, threshold, group_of == group),
+            "share_of_bytes": float(
+                x.final_bytes[group_of == group].sum() / x.final_bytes.sum()
+            ),
+        }
+        for group in evaluation.THROUGHPUT_BUCKETS
+        if (group_of == group).any()
+    ]
+
+
+def check_stop_validation(policies: Mapping[str, Mapping[str, Any]]) -> float:
+    """Largest gap between validation ``policies`` and the notebook's figures.
+
+    Raises ``RuntimeError`` if any is more than ``STOP_TOLERANCE`` away.
+    """
+    gaps = {
+        f"{policy} {key}": abs(policies[policy][key] - value)
+        for policy, expected in STOP_NOTEBOOK.items()
+        for key, value in expected.items()
+    }
+    worst = max(gaps, key=lambda name: gaps[name])
+    if gaps[worst] > STOP_TOLERANCE:
+        raise RuntimeError(
+            f"early-stop validation figures differ from the notebook: {worst} is "
+            f"{100 * gaps[worst]:.2f} points away (limit {100 * STOP_TOLERANCE:g})"
+        )
+    return gaps[worst]
+
+
 def expected_error(validation: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """The API's ``expected_error`` per T: validation MdRE of the served model."""
     return {
@@ -441,11 +687,16 @@ def _json(value: Any) -> str:
 
 
 def write_outputs(
-    out: Path, onnx_bytes: bytes, spec: dict[str, Any], results: dict[str, Any]
+    out: Path,
+    onnx_bytes: bytes,
+    stop_bytes: bytes,
+    spec: dict[str, Any],
+    results: dict[str, Any],
 ) -> list[Path]:
-    """Write the three artifacts under ``out``; returns their paths."""
+    """Write the four artifacts under ``out``; returns their paths."""
     contents = {
         out / "models" / "model.onnx": onnx_bytes,
+        out / "models" / "stop.onnx": stop_bytes,
         out / "models" / "feature_spec.json": _json(spec).encode(),
         out / "web" / "results.json": _json(_rounded(results)).encode(),
     }
@@ -475,6 +726,18 @@ def print_results(sets: Mapping[str, Mapping[str, list[dict[str, Any]]]]) -> Non
         for name, rows in by_model.items():
             cells = "".join(f"{100 * row['mdre']:>7.1f}%" for row in rows)
             print(f"{set_name:<24}{name:<12}{cells}")
+
+
+def print_stop(sets: Mapping[str, Mapping[str, Mapping[str, Any]]]) -> None:
+    """The early-stop table; bytes saved are the estimates at exactly T."""
+    heads = f"{'stopped':>9}{'bytes saved':>13}{'stops > 15%':>13}{'MdRE':>8}"
+    print(f"\nEarly stopping\n{'set':<24}{'policy':<12}{heads}")
+    for set_name, policies in sets.items():
+        for name, m in policies.items():
+            print(
+                f"{set_name:<24}{name:<12}{m['stopped']:>9.1%}"
+                f"{m['bytes_saved_at_t']:>13.1%}{m['over_15']:>13.1%}{m['mdre']:>8.1%}"
+            )
 
 
 def main() -> None:
@@ -514,7 +777,29 @@ def main() -> None:
     version = model_version(datetime.now(UTC), onnx_bytes)
     log(f"exported {version}: at most {gap:.1e} from XGBoost in log(Mbps)")
 
-    predictors = {SERVED: served_predictor(session, spec), **BASELINES}
+    served = served_predictor(session, spec)
+    stop = fit_stop(trained, sets["train"], train_tables, val_tables)
+    stop_bytes = export_stop_onnx(stop)
+    stop_session = ort.InferenceSession(stop_bytes, providers=["CPUExecutionProvider"])
+    gap = stop_parity_gap(stop, stop_session, stacked(val_tables, spec)[0])
+    if gap > PARITY_TOLERANCE:
+        raise RuntimeError(f"stop.onnx differs from XGBoost by {gap:.2g}")
+    n_stop_trees = int(stop.best_iteration) + 1
+    log(f"trained the early-stop classifier: {n_stop_trees} trees, ONNX gap {gap:.1e}")
+
+    def stop_inputs_of(name: str, t: Tables) -> StopInputs:
+        return stop_inputs(
+            t,
+            sets[name],
+            snaps_by_id,
+            served,
+            lambda table: predict_stop_onnx(stop_session, design(table, spec)),
+        )
+
+    gap = check_stop_validation(stop_policies(stop_inputs_of("validation", val_tables)))
+    log(f"early-stop validation figures: within {100 * gap:.2f} points of the notebook")
+
+    predictors = {SERVED: served, **BASELINES}
     other_info: dict[str, dict[str, Any]] = {}
     if args.all_models:
         others, other_info = fit_other_models(train_tables, val_tables, spec)
@@ -529,6 +814,8 @@ def main() -> None:
     reports = {name: score(t, predictors) for name, t in tables.items()}
     if not args.all_models:
         other_info = keep_other_models(read_previous(args.out), reports, spec)
+    stop_x = {name: stop_inputs_of(name, t) for name, t in tables.items()}
+    stop_sets = {name: stop_policies(x) for name, x in stop_x.items()}
     log("scored validation, test and the ASN hold-out")
 
     results = {
@@ -556,9 +843,23 @@ def main() -> None:
         "bytes_sent": {
             name: bytes_by_t(t, sets[name], snaps_by_id) for name, t in tables.items()
         },
+        "early_stop": {
+            "model": {
+                "name": "XGBoost classifier",
+                "params": STOP_PARAMS,
+                "n_trees": n_stop_trees,
+                "crossfit_folds": CROSSFIT_FOLDS,
+            },
+            "sets": stop_sets,
+            "test_by_throughput_mbps": {
+                "threshold": STOP_THRESHOLDS[0],
+                "groups": stop_by_throughput(stop_x["test"], STOP_THRESHOLDS[0]),
+            },
+        },
     }
-    paths = write_outputs(args.out, onnx_bytes, spec, results)
+    paths = write_outputs(args.out, onnx_bytes, stop_bytes, spec, results)
     print_results(reports)
+    print_stop(stop_sets)
     print()
     log("wrote " + ", ".join(str(p) for p in paths))
 

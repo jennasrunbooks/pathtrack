@@ -140,3 +140,33 @@ All numbers are on validation; nothing here touches the test split or the ASN ho
 - **Pinning:** the tests retrain XGBoost on the committed data and allow 0.5 points on validation MdRE; scoring the committed ONNX file again must agree to 0.01 points. Ridge, the MLP and the GRU (seed 42) aren't retrained in tests; their committed validation MdRE must be within 0.1 points of the notebook's rounded numbers.
 - **`expected_error` is keyed by T,** because the API reports the error at the T each request uses (decision of Dec 17).
 - **`model_version` ends in a hash of `model.onnx`,** not a commit: PRs are squash-merged, so a branch commit wouldn't be on `main`.
+
+## 2026-12-22: Early-stop head scored on the test split (plan line 9, Should)
+
+`train.py` now trains the early-stop classifier as notebook section 5 does, exports it to `models/stop.onnx`, and scores it on every set. Both thresholds were chosen on validation, and nothing was changed after seeing the test split.
+
+- **Final numbers** (`early_stop` in `web/results.json`). Each cell is bytes saved, estimated at exactly T / share of stopped tests with error over 15%:
+
+  | Policy | Validation | Test (Nov 16–22) | ASN hold-out | Hold-out without AS7922 |
+  |---|---|---|---|---|
+  | **Head, threshold 0.49** | 76.4% / 33.1% | **76.5% / 33.9%** | 80.1% / 28.7% | 77.2% / 31.0% |
+  | Head, threshold 0.11 | 88.1% / 56.8% | 88.3% / 57.5% | 88.0% / 49.4% | 87.6% / 54.0% |
+  | Every test stopped at 1 s | 84.8% / 58.5% | 84.8% / 59.0% | 84.4% / 50.5% | 83.7% / 55.2% |
+  | Every test stopped at 2 s | 75.6% / 45.2% | 75.9% / 45.6% | 75.2% / 37.7% | 75.0% / 42.1% |
+  | Every test stopped at 3 s | 62.7% / 38.3% | 63.0% / 38.7% | 62.1% / 31.4% | 61.9% / 35.2% |
+
+- **The validation result holds on test:** at 0.49 the head saves about the same bytes as stopping every test at 2 s (76.5% vs 75.9%), with fewer stops missing by more than 15% (33.9% vs 45.6%). It stops 69.4% of tests. Averaged per test it still saves less than the fixed 2 s (56.3% vs 78.1%).
+- **Next to TurboTest** (about 92% of bytes at 19% median error, ε = 15): 88.3% of bytes at 19.0% median error on the test split, at threshold 0.11 (90.8% if bytes are counted at the last snapshot). The median is 19.04%, just over the 19% limit that set the threshold on validation (18.8% there); the threshold stays. Not a claim to match it (spec §5.4).
+- **Where the 0.49 threshold works** (test split, by final throughput):
+
+  | Mbps | Tests | Tests stopped | Stops with error > 15% | Share of all bytes |
+  |---|---|---|---|---|
+  | < 10 | 4,109 | 14.1% | 48.3% | 0.6% |
+  | 10–100 | 11,924 | 68.6% | 36.2% | 19.8% |
+  | 100–500 | 7,609 | 94.0% | 33.9% | 55.2% |
+  | > 500 | 1,687 | 98.5% | 18.0% | 24.3% |
+
+  The head mostly lets slow tests run to the end, where the regressor is weakest, and that costs almost no bytes.
+- **Bytes at exactly T** are now computed in the repo (`data.bytes_at_exactly_t`): a straight line from the last snapshot at or before T to the next one, or to the end of the test where the data has no later snapshot (always at 3 s). It's an estimate for reporting and never an input. `web/results.json` has both counts; the README should quote the `_at_t` ones.
+- **Tolerances:** the validation figures match the notebook and the estimates of Dec 21 to within rounding (0.05 points). `train.py` stops if a retrained classifier is more than 1 point away; multiplying the inputs by 1 + 1e-6 × noise, to imitate another platform's rounding, moved a figure by at most 0.54 points. Tests hold the committed figures to 0.1 points of the notebook's, and `stop.onnx` to within 1e-4 of XGBoost's probability.
+- **Not served:** the API's `decision` stays `null`. The served regressor, its scores and `model_version` are unchanged.

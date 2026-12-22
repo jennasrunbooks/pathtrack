@@ -40,6 +40,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `ended_by(tests, T)` | tests DataFrame, T in s | bool array: the test was over at T (final time ≤ T), so it's excluded at T |
 | `features_table(tests, snaps_by_id, T)` | tests of one split, `dict[id, Snapshots]`, T in s | `FeatureTable`: kept `ids`, `rows` (`Features`), `countries`, `y_mbps`, and the counts `n_total`, `n_test_over`, `n_too_few` (`.exclusions` for `report_by_t`) |
 | `bytes_sent(table, tests, snaps_by_id)` | a `FeatureTable`, its split's tests, snapshots | `(bytes acknowledged at the last snapshot ≤ T, final bytes)` per kept test. For reporting only |
+| `bytes_at_exactly_t(table, tests, snaps_by_id)` | as `bytes_sent` | estimated bytes acknowledged at exactly T per kept test: a straight line to the next snapshot, or to the end of the test where there is none. Reads past T, so for reporting only |
 | `countries_of(tests)` | tests DataFrame | one country code (or `None`) per test, for `fit_feature_spec` |
 
 **`pathtrack.features`** (NumPy and the standard library only; a test checks the imports)
@@ -91,15 +92,21 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 |---|---|---|
 | `data/*.parquet`, `data/SHA256SUMS` | `make extract` (maintainer) | notebook, `train.py`, tests |
 | `models/model.onnx` | `train.py` | `predict.py` |
+| `models/stop.onnx` | `train.py` | tests only; not served |
 | `models/feature_spec.json` | `train.py` | `predict.py` (feature order, standardization statistics) |
 | `web/results.json` | `train.py` | `predict.py` (`expected_error`, `model_version`), `web/index.html` |
 
-`train.py` (`make train`, under a minute on CPU) writes the three model artifacts together, and nothing if a step fails. `make train-all` (`--all-models`, about 8 minutes) also trains and scores ridge, the MLP and the GRU for the results table. A default run keeps the scores those models already have, and stops with an error if the feature spec or either baseline's scores have changed since. `tests/test_train.py` retrains the model and checks that the committed files agree with each other.
+`train.py` (`make train`, about a minute and a half on CPU) writes the four model artifacts together, and nothing if a step fails. `make train-all` (`--all-models`, about 8 minutes) also trains and scores ridge, the MLP and the GRU for the results table. A default run keeps the scores those models already have, and stops with an error if the feature spec or either baseline's scores have changed since. `tests/test_train.py` retrains the model and the early-stop classifier, and checks that the committed files agree with each other.
 
 **`models/model.onnx`**: the served XGBoost, one `TreeEnsembleRegressor` node.
 
 - input `x`: float32 `(batch, 57)`, the `aggregate` vector from `features.encode`
 - output `log_mbps`: float32 `(batch, 1)`, natural log of the predicted Mbps
+
+**`models/stop.onnx`**: the early-stop classifier (spec §5.2), one `TreeEnsembleClassifier` node. It takes the same `x` as `model.onnx`.
+
+- output `probabilities`: float32 `(batch, 2)`; column 1 is the probability that the served model's error at T is within ±15%
+- output `label`: the class at a 0.5 cut, which nothing uses
 
 **`models/feature_spec.json`**: the dict from `fit_feature_spec`, fitted on the training split.
 
@@ -124,6 +131,9 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `sets` | `validation`, `test`, `asn_holdout`, `asn_holdout_ex_largest` → `served`, `baseline_a`, `baseline_b`, `ridge`, `mlp`, `gru` → the rows of `evaluation.report_by_t`, one per T |
 | `test_breakdowns` | test split only: `by_throughput_mbps` and `by_country` (the 10 countries with the most test-split tests) → `served`, `baseline_a` → one row per T and `group` |
 | `bytes_sent` | per set, one row per T: `median_share` and `share_of_total` of the full test's bytes, over the `n` tests kept at T |
+| `early_stop.model` | the classifier's name, hyperparameters, `n_trees` and `crossfit_folds` (blocks of training dates used for its labels) |
+| `early_stop.sets` | the same four sets → `head_0.49`, `head_0.11` (stop at the first T where the probability reaches the threshold), `fixed_1s`, `fixed_2s`, `fixed_3s` (every test stopped at T) → `evaluation.early_stop_metrics`. `bytes_saved` and `bytes_saved_mean` count bytes at the last snapshot; the same keys ending in `_at_t` estimate them at exactly T |
+| `early_stop.test_by_throughput_mbps` | test split only, at `threshold` 0.49: `groups` has the same metrics per throughput bucket, plus `share_of_bytes`, the bucket's part of all the full tests' bytes. `over_15` and `mdre_stopped` are `null` if no test in a bucket stops |
 
 ## Serving
 
