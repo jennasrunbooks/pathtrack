@@ -192,7 +192,7 @@ This changes the "Settings" and cost parts of the Dec 13 entry.
 
 - **No PathTrack budget.** The AWS Organization's overall budget covers the `pathtrack` account, so a second one would add a setting (`BUDGET_EMAIL`) for little. Given up: an early alert at $5 for this account alone.
 - **Only `NAME_SUFFIX` is required in `.env`.** The profile (`pathtrack`) and region (`us-east-1`) have defaults in the Makefile, because the AWS CLI, `docker login` and the S3 backend can't read `variables.tf`. Values left over in the shell are ignored.
-- **Reserved concurrency is off for now** (`RESERVED_CONCURRENCY=-1`). The new account's limit is 10 concurrent executions, and AWS rejects any reservation at that limit, so the account limit is the cap. An increase to 1,000 was requested on Dec 24. **When it's approved, go back to the default of 5 at once,** since nothing else would cap the public URL.
+- **Reserved concurrency is 5,** the default. A new account's limit can be 10 concurrent executions, and AWS rejects any reservation at that limit; `RESERVED_CONCURRENCY=-1` is for that case. AWS raised this account's limit to 1,000 on Dec 24, so the reservation of 5 is what caps the public URL. Don't remove it.
 - **`arm64` stays the default,** with `LAMBDA_ARCH=x86_64` as the fallback if ONNX Runtime fails at startup on arm64 Lambda.
 
 ## 2026-12-24: CloudFront caches only `/`, for 5 minutes (plan line 12, Should)
@@ -200,3 +200,9 @@ This changes the "Settings" and cost parts of the Dec 13 entry.
 - **Caching is off by default and on for `/`,** instead of on by default with a list of exceptions. The listed paths behave as the spec asks, and an endpoint added later can't be cached by accident.
 - **5 minutes, with our own cache policy.** The app sends no `Cache-Control`, so AWS's managed `CachingOptimized` policy would keep an old results page for 24 hours after a deploy.
 - **Two applies, with a `CERTIFICATE_ISSUED` setting between them.** The validation record is added by hand at Namecheap, so a single apply would sit waiting for it before showing the record.
+
+## 2026-12-24: The API is live (plan line 12)
+
+- **Live at https://pathtrack.jennasrunbooks.com:** CloudFront and an ACM certificate in front of the Lambda Function URL. The hard gate was Dec 26.
+- **Latency, measured once each against the Function URL, from the maintainer's Mac:** 2.5 s for the first request after idle (`/healthz`), 0.17 s warm (`/predict/example/fast`).
+- **The live predictions match `examples/README.md`:** `fast` returns 404.53 Mbps and `stop`.

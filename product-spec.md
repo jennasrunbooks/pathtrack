@@ -302,7 +302,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
 
 | Target | Tier | How | Evidence for reviewers |
 |---|---|---|---|
-| **AWS Lambda** | **Must** (cloud deployment, module 9) | Same image with the AWS Lambda Web Adapter extension, in ECR. **Function URL** (no API Gateway), auth `NONE`, reserved concurrency 5 by default (`RESERVED_CONCURRENCY`; -1 while the account's own limit is 10, because AWS then rejects a reservation), 512 MB, `arm64` architecture by default (`LAMBDA_ARCH`; `x86_64` is the fallback if ONNX Runtime fails on arm64 Lambda), 7-day log retention. Terraform in `terraform/`, names prefixed `pt-` | Live URL in README + `REVIEWING.md`; screenshot |
+| **AWS Lambda** | **Must** (cloud deployment, module 9) | Same image with the AWS Lambda Web Adapter extension, in ECR. **Function URL** (no API Gateway), auth `NONE`, reserved concurrency 5 by default (`RESERVED_CONCURRENCY`; -1 only in an account whose own limit is 10, because AWS then rejects a reservation), 512 MB, `arm64` architecture by default (`LAMBDA_ARCH`; `x86_64` is the fallback if ONNX Runtime fails on arm64 Lambda), 7-day log retention. Terraform in `terraform/`, names prefixed `pt-` | Live URL in README + `REVIEWING.md`; screenshot |
 | **kind + HPA** | **Should** (module 10) | Plain Helm, three pinned releases installed by `make deploy-kind`: **metrics-server** (kind doesn't ship it, and the HPA needs it; `--kubelet-insecure-tls` on kind), **kube-prometheus-stack** (values in `helm/values/monitoring.yaml`), and the chart `helm/charts/pathtrack` (Deployment, Service, HPA, probes, requests and limits); load test with `hey` or k6 showing the HPA scale out | Screenshots + the load-test output in `docs/images/` |
 | Local Docker | Must (containerization) | `make docker-build docker-run` | README "Docker" |
 
@@ -466,7 +466,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | 9 | M | `train.py` + ONNX | Trains the chosen model; ONNX export + parity test; `models/`, `web/results.json`; metric-pinning test | Thu Dec 24 | Done (Dec 21) |
 | 10 | M | `predict.py` + tests | `/predict`, `/predict/example/{name}`, `/`, `/healthz`, `/metrics`; Pydantic models; API smoke tests; `examples/` | Fri Dec 25 | Done (Dec 22) |
 | 11 | M | Container | `Dockerfile` (uv, no `train` group, Lambda Web Adapter); CI image build; `make docker-build docker-run`; local test on the Mac | Fri Dec 25 | Done (Dec 22) |
-| 12 | M (+S) | **Lambda deploy** | Terraform in `terraform/` (`us-east-1`; `pt-` ECR, Lambda, Function URL, logs); Jenna applies; live Function URL; screenshot. **Hard gate:** working by Sat Dec 26. **S:** ACM certificate + CloudFront + Namecheap CNAMEs for `pathtrack.jennasrunbooks.com` | Sat Dec 26 | ☐ |
+| 12 | M (+S) | **Lambda deploy** | Terraform in `terraform/` (`us-east-1`; `pt-` ECR, Lambda, Function URL, logs); Jenna applies; live Function URL; screenshot. **Hard gate:** working by Sat Dec 26. **S:** ACM certificate + CloudFront + Namecheap CNAMEs for `pathtrack.jennasrunbooks.com` | Sat Dec 26 | Done (Dec 24) |
 | 13 | S | Kubernetes | Helm chart + HPA + probes + resources on kind; metrics-server; kube-prometheus-stack and a Grafana panel; `make deploy-kind` (plain Helm, pinned versions); load test showing scale-out; screenshots. **Cut** if not working by Mon Dec 28 | Mon Dec 28 | ☐ |
 | 14 | M | README + review path | README (problem, data + citation, EDA, results table, how to run, rubric map); `REVIEWING.md` (one-call demo first); `web/index.html`; `docs/architecture.md` | Fri Jan 1 | ☐ |
 | 15 | M | Reproducibility check | Fresh clone in a new devcontainer: `make data` → notebook → `train.py` → `predict.py` → Docker → live URL; fix what breaks | Sun Jan 3 | ☐ |
@@ -502,7 +502,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | BigQuery cost | `make extract` only, with dry run, byte cap and `measurement-lab` billing; no billing account on Jenna's side |
 | A reviewer can't reproduce | Committed Parquet + checksums; pinned `uv.lock`; fresh-clone check |
 | Training/serving skew | One `features.py`; feature parity and ONNX parity tests |
-| Lambda image too large or slow to start | ONNX Runtime only, no torch or xgboost in the image; 512 MB memory; measure cold start and report it |
+| Lambda image too large or slow to start | ONNX Runtime only, no torch or xgboost in the image; 512 MB memory; measure cold start and report it (Dec 24: 2.5 s for the first request after idle, 0.17 s warm) |
 | AWS cost | Function URL (no API Gateway); concurrency cap; AWS Organization budget; kind runs locally |
 | Plagiarism rules | Project code written for this repo; patterns re-used, not code; M-Lab and TurboTest credited |
 
