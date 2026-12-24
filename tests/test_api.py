@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -76,11 +77,71 @@ def test_healthz(client: TestClient) -> None:
     assert r.json() == {"status": "ok", "model_version": None}
 
 
-def test_index_is_a_placeholder_page(client: TestClient) -> None:
+def test_index_is_the_results_page(client: TestClient) -> None:
     r = client.get("/")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
-    assert "/docs" in r.text and "M-Lab" in r.text
+    assert 'getJson("results.json")' in r.text
+    assert "The M-Lab NDT Data Set, 2026-10-26 to 2026-11-22" in r.text
+    assert 'href="docs"' in r.text
+    assert 'href="https://github.com/jennasrunbooks/pathtrack"' in r.text
+    for name in ("fast", "slow", "lossy"):
+        assert f'data-example="{name}"' in r.text
+        assert client.post(f"/predict/example/{name}").status_code == 200
+
+
+def test_index_loads_nothing_external_and_hardcodes_no_result() -> None:
+    page = predict.INDEX_PATH.read_text()
+    assert not re.search(r"<script[^>]+src=|@import|url\(", page)
+    assert re.findall(r'<link[^>]+href="([^"]*)"', page) == ["data:,"]
+    # Results are shown as percentages, so none may appear in the page itself.
+    # 100% is CSS, and 15% is the early-stop tolerance; neither is a result.
+    assert set(re.findall(r"\d[\d.]*%", page)) <= {"100%", "15%"}
+    assert str(RESULTS["asn_holdout"]["largest_asn"]) not in page
+    assert RESULTS["model"]["name"] not in page
+
+
+def test_results_json_is_the_file_the_api_uses(make_client: Any) -> None:
+    r = make_client(RESULTS).get("/results.json")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/json"
+    assert r.json() == RESULTS
+
+
+def test_results_json_404_without_the_file(client: TestClient) -> None:
+    assert client.get("/results.json").status_code == 404
+
+
+def test_results_json_has_what_the_page_shows() -> None:
+    """Every key ``web/index.html`` reads, for each set, model and T."""
+    assert RESULTS["model"]["name"] and RESULTS["model_version"]
+    assert {"n_asns", "largest_asn", "largest_asn_share"} <= set(RESULTS["asn_holdout"])
+    for name in ("test", "asn_holdout", "asn_holdout_ex_largest"):
+        for model in ("served", "baseline_a", "baseline_b"):
+            rows = RESULTS["sets"][name][model]
+            assert [row["T"] for row in rows] == [1.0, 2.0, 3.0]
+            assert all({"mdre", "share_excluded", "n_total"} <= set(r) for r in rows)
+        sent = RESULTS["bytes_sent"][name]
+        assert [row["T"] for row in sent] == [1.0, 2.0, 3.0]
+        assert all("median_share" in row for row in sent)
+
+    policies = RESULTS["early_stop"]["sets"]["test"]
+    assert policies["head_0.49"]["threshold"] == predict.STOP_THRESHOLD
+    for name, T in (("fixed_1s", 1.0), ("fixed_2s", 2.0), ("fixed_3s", 3.0)):
+        assert policies[name]["T"] == T
+    for name in ("head_0.49", "fixed_1s", "fixed_2s", "fixed_3s"):
+        assert {"n", "stopped", "bytes_saved_at_t", "over_15"} <= set(policies[name])
+
+
+def test_served_model_is_worse_than_baseline_a_on_slow_tests() -> None:
+    """The page says so in words; if a retrain changes it, change the text."""
+    by_speed = RESULTS["test_breakdowns"]["by_throughput_mbps"]
+    served, baseline = (
+        {row["T"]: row["mdre"] for row in by_speed[model] if row["group"] == "<10"}
+        for model in ("served", "baseline_a")
+    )
+    assert list(served) == list(baseline) == [1.0, 2.0, 3.0]
+    assert all(served[T] > baseline[T] for T in served)
 
 
 def test_predict_happy_path(client: TestClient) -> None:
@@ -545,6 +606,7 @@ def test_openapi_lists_endpoints_with_units(client: TestClient) -> None:
     schema = client.get("/openapi.json").json()
     assert set(schema["paths"]) == {
         "/",
+        "/results.json",
         "/predict",
         "/predict/example/{name}",
         "/healthz",

@@ -137,7 +137,9 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 
 ## Serving
 
-One FastAPI app (`predict.py`) runs the regressor and the early-stop classifier in ONNX Runtime. It loads both sessions once at startup, and a missing file stops startup. It listens on `$PORT` (default 8080). Endpoints: `POST /predict`, `POST /predict/example/{name}`, `GET /`, `/healthz`, `/metrics`, `/docs`.
+One FastAPI app (`predict.py`) runs the regressor and the early-stop classifier in ONNX Runtime. It loads both sessions once at startup, and a missing file stops startup. It listens on `$PORT` (default 8080). Endpoints: `POST /predict`, `POST /predict/example/{name}`, `GET /`, `/results.json`, `/healthz`, `/metrics`, `/docs`.
+
+**Results page:** `GET /` serves `web/index.html`, one static file with no build step and no external scripts. In the browser it reads `GET /results.json` (the file `train.py` wrote) for every number it shows, and its example buttons call `POST /predict/example/{name}`.
 
 **Request** (`POST /predict`): `{"measurements": [...], "country": "US"}`.
 
