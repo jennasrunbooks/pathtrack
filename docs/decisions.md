@@ -185,3 +185,12 @@ This replaces the "Not served" notes in the Dec 21 and Dec 22 early-stop entries
 - **`confidence` is that probability, not rounded,** so a response can't show 0.49 next to `"continue"`. It's about the prediction (within ±15% of the final speed), not about the decision.
 - **The API keeps no state between requests.** The scores in `web/results.json` are for stopping at the first T that reaches the threshold, so a client gets that policy by asking at 1, 2 and 3 s and stopping at the first `"stop"`.
 - **`bytes_saved_est`** is `min(predicted_mbps × 10 s, 250 MB)` minus the latest `BytesAcked`, never below 0. Checked in a scratch run on the validation split, counting bytes at the last snapshot at or before T, for tests stopped at their first `"stop"`: the median error is 10% per test, but the total is 22% low (26–29% low over every `"stop"` at a given T), because 14% of validation tests send more than 260 MB and the largest sends 5.3 GB. The field description calls it a rough, low-side estimate.
+
+## 2026-12-24: No PathTrack budget; AWS settings have defaults
+
+This changes the "Settings" and cost parts of the Dec 13 entry.
+
+- **No PathTrack budget.** The AWS Organization's overall budget covers the `pathtrack` account, so a second one would add a setting (`BUDGET_EMAIL`) for little. Given up: an early alert at $5 for this account alone.
+- **Only `NAME_SUFFIX` is required in `.env`.** The profile (`pathtrack`) and region (`us-east-1`) have defaults in the Makefile, because the AWS CLI, `docker login` and the S3 backend can't read `variables.tf`. Values left over in the shell are ignored.
+- **Reserved concurrency is off for now** (`RESERVED_CONCURRENCY=-1`). The new account's limit is 10 concurrent executions, and AWS rejects any reservation at that limit, so the account limit is the cap. An increase to 1,000 was requested on Dec 24. **When it's approved, go back to the default of 5 at once,** since nothing else would cap the public URL.
+- **`arm64` stays the default,** with `LAMBDA_ARCH=x86_64` as the fallback if ONNX Runtime fails at startup on arm64 Lambda.

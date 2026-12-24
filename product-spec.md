@@ -301,12 +301,12 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
 
 | Target | Tier | How | Evidence for reviewers |
 |---|---|---|---|
-| **AWS Lambda** | **Must** (cloud deployment, module 9) | Same image with the AWS Lambda Web Adapter extension, in ECR. **Function URL** (no API Gateway), auth `NONE`, reserved concurrency 5, 512 MB, `arm64` architecture (the image is built on Jenna's Apple Silicon Mac), 7-day log retention. Terraform in `terraform/`, names prefixed `pt-` | Live URL in README + `REVIEWING.md`; screenshot |
+| **AWS Lambda** | **Must** (cloud deployment, module 9) | Same image with the AWS Lambda Web Adapter extension, in ECR. **Function URL** (no API Gateway), auth `NONE`, reserved concurrency 5 by default (`RESERVED_CONCURRENCY`; -1 while the account's own limit is 10, because AWS then rejects a reservation), 512 MB, `arm64` architecture by default (`LAMBDA_ARCH`; `x86_64` is the fallback if ONNX Runtime fails on arm64 Lambda), 7-day log retention. Terraform in `terraform/`, names prefixed `pt-` | Live URL in README + `REVIEWING.md`; screenshot |
 | **kind + HPA** | **Should** (module 10) | Plain Helm, three pinned releases installed by `make deploy-kind`: **metrics-server** (kind doesn't ship it, and the HPA needs it; `--kubelet-insecure-tls` on kind), **kube-prometheus-stack** (values in `helm/values/monitoring.yaml`), and the chart `helm/charts/pathtrack` (Deployment, Service, HPA, probes, requests and limits); load test with `hey` or k6 showing the HPA scale out | Screenshots + the load-test output in `docs/images/` |
 | Local Docker | Must (containerization) | `make docker-build docker-run` | README "Docker" |
 
-- **AWS account and Terraform state (decided Dec 13):** everything lives in a dedicated `pathtrack` spoke account in Jenna's AWS Organization, used through an AWS CLI profile of the same name. Terraform state is in S3 in that account: bucket `pt-tfstate-<suffix>` (a global name, so no region in it), key `pathtrack/terraform.tfstate`, S3-native locking (`use_lockfile = true`, no DynamoDB table). The bucket is created once by `scripts/bootstrap-state.sh` (`make bootstrap`): versioned, SSE-S3, public access blocked, bucket-owner-enforced, TLS-only policy; it never prints the account ID. Settings come from a gitignored `.env` (`AWS_PROFILE=pathtrack`, `AWS_REGION=us-east-1`, `NAME_SUFFIX`, `BUDGET_EMAIL`), with `.env.example` committed. `make tf-init` passes the bucket and region as `-backend-config`, and `make tf-plan` / `make tf-apply` pass the rest as `TF_VAR_*`, so there's no `backend.hcl` or `tfvars` file. These four targets are host-only.
-- **Cost guardrails:** a $10/month AWS budget with an email alert at 50%; all resources tagged `project=pathtrack`. The Lambda stays up through peer review (Jan 11, or Jan 25 for Capstone 2).
+- **AWS account and Terraform state (decided Dec 13):** everything lives in a dedicated `pathtrack` spoke account in Jenna's AWS Organization, used through an AWS CLI profile of the same name. Terraform state is in S3 in that account: bucket `pt-tfstate-<suffix>` (a global name, so no region in it), key `pathtrack/terraform.tfstate`, S3-native locking (`use_lockfile = true`, no DynamoDB table). The bucket is created once by `scripts/bootstrap-state.sh` (`make bootstrap`): versioned, SSE-S3, public access blocked, bucket-owner-enforced, TLS-only policy; it never prints the account ID. Settings come from a gitignored `.env`, with `.env.example` committed: `NAME_SUFFIX` is required, and the profile (`pathtrack`), region (`us-east-1`), `RESERVED_CONCURRENCY` and `LAMBDA_ARCH` have defaults. `make tf-init` passes the bucket and region as `-backend-config`, and `make tf-plan` / `make tf-apply` pass the rest as `TF_VAR_*`, so there's no `backend.hcl` or `tfvars` file. These four targets are host-only.
+- **Cost guardrails:** the concurrency cap above; Jenna's AWS Organization budget, which covers this account (no PathTrack budget, decided Dec 24); all resources tagged `project=pathtrack`. The Lambda stays up through peer review (Jan 11, or Jan 25 for Capstone 2).
 - **Region:** `us-east-1` (decided Dec 12). CloudFront only accepts ACM certificates from `us-east-1`, so keeping the Lambda there too means one region and one provider. Regional names follow the `pt-<component>-use1-<suffix>` pattern.
 - **Custom domain (Should, plan line 12):** `https://pathtrack.jennasrunbooks.com`.
   - ACM certificate in `us-east-1`, validated with a CNAME Jenna adds at Namecheap.
@@ -314,7 +314,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
   - Namecheap CNAME `pathtrack` → the distribution's `*.cloudfront.net` name.
   - Cost: about $0 (free public certificate; traffic within CloudFront's monthly free allowance).
   - **The raw Function URL stays the Must-tier test URL and the fallback.** It doesn't depend on certificate validation or DNS propagation.
-  - **Accepted gap:** the Function URL keeps auth `NONE`, so it's also reachable without CloudFront. Restricting it to CloudFront (Origin Access Control + IAM auth) would require a signed payload hash on every `POST /predict`, which breaks the plain `curl` demo. Reserved concurrency 5 caps the cost; recorded in `docs/permissions.md`.
+  - **Accepted gap:** the Function URL keeps auth `NONE`, so it's also reachable without CloudFront. Restricting it to CloudFront (Origin Access Control + IAM auth) would require a signed payload hash on every `POST /predict`, which breaks the plain `curl` demo. The concurrency cap limits the cost; recorded in `docs/permissions.md`.
 
 ---
 
@@ -377,7 +377,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 ├── web/                    # static results page + results.json
 ├── examples/               # bundled ndt7 measurement JSON for /predict/example/{name}
 ├── tests/                  # feature parity, ONNX parity, API smoke, split leakage, metric pinning
-├── terraform/              # Terraform (us-east-1): pt- ECR repo, Lambda, Function URL, CloudFront + ACM, log group, budget (Jenna applies)
+├── terraform/              # Terraform (us-east-1): pt- ECR repo, Lambda, Function URL, CloudFront + ACM, log group (Jenna applies)
 ├── helm/
 │   ├── values/             # monitoring.yaml (kube-prometheus-stack on kind)
 │   └── charts/pathtrack/   # Helm chart
@@ -465,7 +465,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | 9 | M | `train.py` + ONNX | Trains the chosen model; ONNX export + parity test; `models/`, `web/results.json`; metric-pinning test | Thu Dec 24 | Done (Dec 21) |
 | 10 | M | `predict.py` + tests | `/predict`, `/predict/example/{name}`, `/`, `/healthz`, `/metrics`; Pydantic models; API smoke tests; `examples/` | Fri Dec 25 | Done (Dec 22) |
 | 11 | M | Container | `Dockerfile` (uv, no `train` group, Lambda Web Adapter); CI image build; `make docker-build docker-run`; local test on the Mac | Fri Dec 25 | Done (Dec 22) |
-| 12 | M (+S) | **Lambda deploy** | Terraform in `terraform/` (`us-east-1`; `pt-` ECR, Lambda, Function URL, logs, budget); Jenna applies; live Function URL; screenshot. **Hard gate:** working by Sat Dec 26. **S:** ACM certificate + CloudFront + Namecheap CNAMEs for `pathtrack.jennasrunbooks.com` | Sat Dec 26 | ☐ |
+| 12 | M (+S) | **Lambda deploy** | Terraform in `terraform/` (`us-east-1`; `pt-` ECR, Lambda, Function URL, logs); Jenna applies; live Function URL; screenshot. **Hard gate:** working by Sat Dec 26. **S:** ACM certificate + CloudFront + Namecheap CNAMEs for `pathtrack.jennasrunbooks.com` | Sat Dec 26 | ☐ |
 | 13 | S | Kubernetes | Helm chart + HPA + probes + resources on kind; metrics-server; kube-prometheus-stack and a Grafana panel; `make deploy-kind` (plain Helm, pinned versions); load test showing scale-out; screenshots. **Cut** if not working by Mon Dec 28 | Mon Dec 28 | ☐ |
 | 14 | M | README + review path | README (problem, data + citation, EDA, results table, how to run, rubric map); `REVIEWING.md` (one-call demo first); `web/index.html`; `docs/architecture.md` | Fri Jan 1 | ☐ |
 | 15 | M | Reproducibility check | Fresh clone in a new devcontainer: `make data` → notebook → `train.py` → `predict.py` → Docker → live URL; fix what breaks | Sun Jan 3 | ☐ |
@@ -502,7 +502,7 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | A reviewer can't reproduce | Committed Parquet + checksums; pinned `uv.lock`; fresh-clone check |
 | Training/serving skew | One `features.py`; feature parity and ONNX parity tests |
 | Lambda image too large or slow to start | ONNX Runtime only, no torch or xgboost in the image; 512 MB memory; measure cold start and report it |
-| AWS cost | Function URL (no API Gateway); reserved concurrency 5; budget alert; kind runs locally |
+| AWS cost | Function URL (no API Gateway); concurrency cap; AWS Organization budget; kind runs locally |
 | Plagiarism rules | Project code written for this repo; patterns re-used, not code; M-Lab and TurboTest credited |
 
 ---

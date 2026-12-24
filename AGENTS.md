@@ -89,11 +89,11 @@ models/                    # model.onnx + feature_spec.json (committed, small)
 examples/                  # bundled ndt7 measurement JSON + README with each test's real final throughput
 web/                       # static results page served at /
 tests/                     # feature parity, ONNX parity, split leakage, metric pinning, API smoke
-terraform/                 # Terraform for Lambda, Function URL, ECR, CloudFront + ACM, logs, budget (applied by the maintainer)
+terraform/                 # Terraform for Lambda, Function URL, ECR, CloudFront + ACM, logs (applied by the maintainer)
 helm/                      # Should: charts/pathtrack/ + values/monitoring.yaml; installed by `make deploy-kind`
 loadtest/                  # load-test script + results (Should)
 scripts/bootstrap-state.sh # creates the S3 state bucket (`make bootstrap`; maintainer only, on the host)
-.env.example               # AWS_PROFILE, AWS_REGION, NAME_SUFFIX, BUDGET_EMAIL names only; the real .env is gitignored and agents never read it
+.env.example               # setting names and defaults only (NAME_SUFFIX is the one required); the real .env is gitignored and agents never read it
 spike/                     # go/no-go scripts + sample; exploratory, not graded; excluded from ruff + typecheck; don't import from here
 docs/                      # architecture.md, permissions.md, agent-team.md, decisions.md, images/, proposed-workflows/
 .devcontainer/  Dockerfile  .github/  .claude/
@@ -207,7 +207,7 @@ These are enforced by the devcontainer (no Docker, no cloud credentials), the ag
 
 **API**
 - Pydantic models validate every request body. `/predict` accepts the ndt7 measurement JSON shape (`TCPInfo` and `BBRInfo` blocks with `ElapsedTime`). Responses match spec Section 6.
-- `expected_error` and `model_version` come from `web/results.json`, never hardcoded. `decision` and `confidence` stay `null` until the early-stop head exists.
+- `expected_error` and `model_version` come from `web/results.json`, never hardcoded. `decision` and `confidence` come from `models/stop.onnx`, at the threshold chosen on validation.
 - Load the ONNX session once at startup; listen on `$PORT` (default 8080), which Lambda Web Adapter and Kubernetes both use.
 - Keep `/docs` working; reviewers use it.
 
@@ -215,7 +215,7 @@ These are enforced by the devcontainer (no Docker, no cloud credentials), the ag
 - AWS resource names start with `pt-` (`pt-api`, `pt-ecr`), and every resource gets tags `project = "pathtrack"` and `managed-by = "terraform"` (via provider `default_tags`).
 - Pin the Terraform and provider versions. No hardcoded account IDs or ARNs; use data sources. The region is a variable with default `us-east-1`; the ACM certificate for CloudFront must be in `us-east-1` regardless.
 - Regional resource names follow `pt-<component>-use1-<suffix>`; global ones `pt-<component>-<suffix>`.
-- The Lambda Function URL uses auth `NONE` with reserved concurrency 5 (spec Section 6). Don't add API Gateway, and don't add Origin Access Control to the Function URL (it breaks unsigned `POST /predict`).
+- The Lambda Function URL uses auth `NONE`; reserved concurrency is a variable, default 5 (spec Section 6). Don't add API Gateway, and don't add Origin Access Control to the Function URL (it breaks unsigned `POST /predict`).
 - CloudFront (Should): caching off for `/predict*`, `/healthz`, `/docs` and `/metrics`; all HTTP methods allowed. DNS records live at Namecheap and are added by the maintainer, so Terraform outputs the CNAMEs to add rather than managing DNS.
 - State lives in S3 in the dedicated `pathtrack` spoke account (spec §6). `backend.tf` holds only `key`, `use_lockfile = true` and `encrypt = true`; the bucket and region come from `.env` through `make tf-init`. Variables come from `.env` as `TF_VAR_*` through `make tf-plan` / `make tf-apply`. Never add a `backend.hcl`, a `*.tfvars`, or real values to `.env.example`. `terraform validate` must pass with `-backend=false`.
 - The AWS provider reads `profile = var.aws_profile` (default `"pathtrack"`) and `region = var.region` (default `"us-east-1"`); no credentials or keys anywhere in the repo.
