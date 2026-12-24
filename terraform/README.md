@@ -5,7 +5,6 @@ Creates what the live API runs on, in `us-east-1`. The maintainer applies it fro
 | Resource | Name | Notes |
 |---|---|---|
 | ECR repository | `pt-ecr-use1-<suffix>` | scan on push, immutable tags, keeps the last 5 images |
-| Budget | `pt-budget-<suffix>` | $10/month, email alert at 50% of actual spend |
 | Lambda function | `pt-api-use1-<suffix>` | container image, 512 MB, 30 s timeout, reserved concurrency 5 |
 | Function URL | (AWS assigns it) | public, auth `NONE` |
 | Log group | `/aws/lambda/pt-api-use1-<suffix>` | 7-day retention; Lambda's own naming |
@@ -17,7 +16,7 @@ The last four exist only when `IMAGE_TAG` is set, because a Lambda function can'
 
 You need Terraform 1.13 or later (1.x), the AWS CLI v2, Docker, and an AWS CLI profile for the PathTrack account. Run everything from the repo root.
 
-1. **Settings.** Copy `.env.example` to `.env` and fill it in. Leave `NAME_SUFFIX` empty if there's no state bucket yet.
+1. **Settings.** Copy `.env.example` to `.env` and set `NAME_SUFFIX`, or leave it empty if there's no state bucket yet. The AWS profile defaults to `pathtrack` and the region to `us-east-1`; uncomment their lines to change them. `AWS_PROFILE` and `AWS_REGION` set in your shell are ignored.
 2. **State bucket, once per account.** If it generates a `NAME_SUFFIX`, add that to `.env` before going on.
 
    ```bash
@@ -30,7 +29,7 @@ You need Terraform 1.13 or later (1.x), the AWS CLI v2, Docker, and an AWS CLI p
    make tf-init
    ```
 
-4. **First apply: ECR repository and budget.** `tf-apply` shows the saved plan and asks before applying it.
+4. **First apply: the ECR repository** and its lifecycle policy. `tf-apply` shows the saved plan and asks before applying it.
 
    ```bash
    make tf-plan tf-apply
@@ -84,6 +83,10 @@ make tf-plan tf-apply RESERVED_CONCURRENCY=-1 IMAGE_TAG=<tag>
 ```
 
 The account's limit of 10 then caps cost instead. If AWS raises that limit later, go back to 5.
+
+## Cost
+
+There's no budget here: the AWS Organization's overall budget covers this account. Reserved concurrency limits how much the public URL can spend.
 
 ## If requests return 403
 

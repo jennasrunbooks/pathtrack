@@ -22,23 +22,29 @@ IMAGE ?= pathtrack
 # docker-build, and arm64 for ecr-push and tf-plan.
 LAMBDA_ARCH ?=
 
+# Defaults for the AWS settings, as in terraform/variables.tf; .env can override them.
+DEFAULT_AWS_PROFILE := pathtrack
+DEFAULT_AWS_REGION  := us-east-1
+
 # $(call load_env,<required variables>): starts a host-only recipe. Exports the
 # settings in .env, and fails with the name of a missing one, never a value.
-# The four settings in .env.example come only from .env, so a value left over in
-# the shell can't point Terraform at another account. The optional ones can also
-# be set on the command line, which wins over .env.
+# AWS_PROFILE, AWS_REGION and NAME_SUFFIX left over in the shell are ignored, so
+# they can't point Terraform at another account. OPTIONAL_SETTINGS can also be set
+# on the command line, which wins over .env.
 OPTIONAL_SETTINGS := IMAGE_TAG LAMBDA_ARCH RESERVED_CONCURRENCY
 define load_env
 set -euo pipefail; \
 if [ ! -f .env ]; then \
 	echo "$@: no .env file; copy .env.example to .env and fill it in" >&2; exit 1; \
 fi; \
-unset AWS_PROFILE AWS_REGION NAME_SUFFIX BUDGET_EMAIL; \
-set -a; . ./.env; \
+unset NAME_SUFFIX; \
+set -a; \
+AWS_PROFILE=$(DEFAULT_AWS_PROFILE); AWS_REGION=$(DEFAULT_AWS_REGION); \
+. ./.env; \
 $(foreach v,$(OPTIONAL_SETTINGS),$(if $($(v)),$(v)='$($(v))';)) \
 set +a; \
-for v in $(1); do \
-	if [ -z "$${!v:-}" ]; then echo "$@: $$v is not set in .env" >&2; exit 1; fi; \
+for v in AWS_PROFILE AWS_REGION $(1); do \
+	if [ -z "$${!v:-}" ]; then echo "$@: $$v is empty or missing in .env" >&2; exit 1; fi; \
 done
 endef
 
@@ -139,11 +145,11 @@ docker-check: ## Print the image's size and packages; fail on training ones (hos
 # --- AWS (maintainer only, on the host; steps in terraform/README.md) ---------
 
 bootstrap: ## Create the Terraform state bucket, once per account (host only)
-	@$(call load_env,AWS_PROFILE AWS_REGION); \
+	@$(call load_env); \
 	scripts/bootstrap-state.sh
 
 tf-init: ## terraform init with the S3 state bucket from .env (host only)
-	@$(call load_env,AWS_PROFILE AWS_REGION NAME_SUFFIX); \
+	@$(call load_env,NAME_SUFFIX); \
 	terraform -chdir=$(TF_DIR) init \
 		-backend-config="bucket=pt-tfstate-$$NAME_SUFFIX" \
 		-backend-config="region=$$AWS_REGION"
@@ -151,9 +157,9 @@ tf-init: ## terraform init with the S3 state bucket from .env (host only)
 # Without IMAGE_TAG the plan has no Lambda: right for the first apply, but after a
 # deploy it would destroy the function.
 tf-plan: ## Save a Terraform plan; IMAGE_TAG=<tag> includes the Lambda (host only)
-	@$(call load_env,AWS_PROFILE AWS_REGION NAME_SUFFIX BUDGET_EMAIL); \
+	@$(call load_env,NAME_SUFFIX); \
 	export TF_VAR_aws_profile="$$AWS_PROFILE" TF_VAR_region="$$AWS_REGION"; \
-	export TF_VAR_name_suffix="$$NAME_SUFFIX" TF_VAR_budget_email="$$BUDGET_EMAIL"; \
+	export TF_VAR_name_suffix="$$NAME_SUFFIX"; \
 	if [ -n "$${IMAGE_TAG:-}" ]; then export TF_VAR_image_tag="$$IMAGE_TAG"; fi; \
 	if [ -n "$${LAMBDA_ARCH:-}" ]; then \
 		export TF_VAR_lambda_architecture="$$LAMBDA_ARCH"; \
@@ -169,7 +175,7 @@ tf-plan: ## Save a Terraform plan; IMAGE_TAG=<tag> includes the Lambda (host onl
 
 # `terraform apply <plan file>` doesn't ask for confirmation, so this does.
 tf-apply: ## Show the saved plan, ask, then apply it (host only)
-	@$(call load_env,AWS_PROFILE AWS_REGION); \
+	@$(call load_env); \
 	if [ -n "$${CI:-}" ] || [ ! -t 0 ] || [ ! -t 1 ]; then \
 		echo "tf-apply: needs a person at a terminal; not running" >&2; exit 1; \
 	fi; \
@@ -185,7 +191,7 @@ tf-apply: ## Show the saved plan, ask, then apply it (host only)
 # Builds for the Lambda's platform rather than pushing whatever docker-build last
 # made. The default tag is <commit>-<architecture>, so it says what's inside.
 ecr-push: ## Build the image for the Lambda and push it to ECR (host only)
-	@$(call load_env,AWS_PROFILE AWS_REGION); \
+	@$(call load_env); \
 	arch="$${LAMBDA_ARCH:-arm64}"; \
 	case "$$arch" in \
 		arm64) platform=linux/arm64 ;; \

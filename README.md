@@ -179,11 +179,11 @@ Or open http://localhost:8080/docs. `make docker-build docker-run` does the same
 
 The service runs as a container image on AWS Lambda in `us-east-1`, behind a Lambda Function URL, with CloudFront serving it at `https://pathtrack.jennasrunbooks.com`. The first request after a quiet period is a cold start and takes a few seconds.
 
-**Code:** [`terraform/`](terraform/) (Terraform: ECR repository, Lambda function, Function URL, CloudFront distribution and certificate, log group, budget alert; resource names start with `pt-`). **Commands**, with `.env` filled in and the state bucket created ([full steps](terraform/README.md)):
+**Code:** [`terraform/`](terraform/) (Terraform: ECR repository, Lambda function, Function URL, CloudFront distribution and certificate, log group; resource names start with `pt-`). **Commands**, with `.env` filled in and the state bucket created ([full steps](terraform/README.md)):
 
 ```bash
 make tf-init
-make tf-plan tf-apply                   # first time only: ECR repository and budget
+make tf-plan tf-apply                   # first time only: ECR repository
 make ecr-push                           # builds the image, pushes it and prints its tag
 make tf-plan tf-apply IMAGE_TAG=<tag>   # Lambda function and its public URL
 ```

@@ -33,12 +33,6 @@ variable "image_tag" {
   }
 }
 
-variable "budget_email" {
-  description = "Address that gets the budget alert (BUDGET_EMAIL in .env)."
-  type        = string
-  sensitive   = true
-}
-
 variable "lambda_architecture" {
   description = "Lambda CPU architecture. It must match the platform the image was built for."
   type        = string
