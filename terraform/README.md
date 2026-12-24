@@ -9,7 +9,6 @@ Creates what the live API runs on, in `us-east-1`. The maintainer applies it fro
 | Function URL | (AWS assigns it) | public, auth `NONE` |
 | Log group | `/aws/lambda/pt-api-use1-<suffix>` | 7-day retention; Lambda's own naming |
 | Execution role | `pt-api-role-<suffix>` | AWS's basic logging policy only |
-
 | ACM certificate | for `CUSTOM_DOMAIN` | optional; always in `us-east-1` |
 | CloudFront distribution | `pt-cdn-<suffix>` (its comment) | optional; origin is the Function URL |
 | CloudFront cache policy | `pt-page-<suffix>` | optional; caches `/` for 5 minutes |
