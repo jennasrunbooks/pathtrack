@@ -4,7 +4,7 @@ Endpoints (spec §6):
 
 - ``POST /predict``: ndt7 server measurements received so far → predicted Mbps
 - ``POST /predict/example/{name}``: the same, for a bundled file in ``examples/``
-- ``GET /``: placeholder page (the results page arrives with plan line 14)
+- ``GET /``: the results page, ``web/index.html``, which reads ``GET /results.json``
 - ``GET /healthz``, ``GET /metrics`` (Prometheus), ``GET /docs`` (Swagger UI)
 
 Two ONNX sessions are loaded once at startup: the regressor from
@@ -43,7 +43,7 @@ import onnxruntime as ort
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -64,6 +64,7 @@ MODEL_PATH = ROOT / "models" / "model.onnx"
 FEATURE_SPEC_PATH = ROOT / "models" / "feature_spec.json"
 STOP_MODEL_PATH = ROOT / "models" / "stop.onnx"
 RESULTS_PATH = ROOT / "web" / "results.json"
+INDEX_PATH = ROOT / "web" / "index.html"
 EXAMPLES_DIR = ROOT / "examples"
 EXAMPLE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 MAX_MEASUREMENTS = 1_000  # a full 10 s test sends well under 100
@@ -641,25 +642,24 @@ def metrics() -> Response:
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-PLACEHOLDER_PAGE = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>PathTrack</title></head>
-<body>
-<h1>PathTrack</h1>
-<p>Predicts an ndt7 download test's final throughput from its first seconds.
-The results page is coming (plan line 14).</p>
-<ul>
-<li><a href="/docs">API docs</a></li>
-<li><code>curl -X POST /predict/example/fast</code></li>
-</ul>
-<p>Data: <em>The M-Lab NDT Data Set, 2026-10-26 to 2026-11-22</em> (CC0).</p>
-</body></html>
-"""
+@app.get("/", response_class=FileResponse, tags=["ops"])
+def index() -> FileResponse:
+    """The results page: median relative error by T, and the three examples."""
+    return FileResponse(INDEX_PATH, media_type="text/html")
 
 
-@app.get("/", response_class=HTMLResponse, tags=["ops"])
-def index() -> str:
-    """Placeholder page until the results page (plan line 14)."""
-    return PLACEHOLDER_PAGE
+@app.get(
+    "/results.json",
+    response_class=FileResponse,
+    tags=["ops"],
+    responses={404: {"description": "The service has no results file."}},
+)
+def results_json() -> FileResponse:
+    """Every offline result, as ``train.py`` wrote it. Errors are fractions."""
+    path = _env_path("PATHTRACK_RESULTS", RESULTS_PATH)
+    if not path.is_file():
+        raise HTTPException(404, "no results.json")
+    return FileResponse(path, media_type="application/json")
 
 
 if __name__ == "__main__":
