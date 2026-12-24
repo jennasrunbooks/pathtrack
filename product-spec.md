@@ -294,7 +294,8 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
 
   `expected_error` comes from `web/results.json`, written by `train.py`, never hardcoded; it's the served model's validation error at the request's T. `model_version` is the training date, the model name and the first 6 characters of `models/model.onnx`'s SHA-256 (decided Dec 21): a commit hash from a branch disappears in a squash merge, but the file hash can always be checked.
 - **`POST /predict/example/{name}`:** runs a bundled example test (fast, slow, lossy), so reviewers can try it with one `curl` and no payload.
-- **`GET /`:** static results page (`web/index.html` + `web/results.json`).
+- **`GET /`:** static results page (`web/index.html`), which reads its numbers from `/results.json`.
+- **`GET /results.json`:** every offline result, as `train.py` wrote it (`web/results.json`).
 - **`GET /healthz`**, **`GET /docs`** (Swagger UI), **`GET /metrics`** (Prometheus: prediction count, inference latency histogram, predicted Mbps histogram).
 
 **Deployment targets:**
