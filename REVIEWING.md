@@ -22,7 +22,13 @@ That runs a bundled real speed test through the deployed model. It should answer
 
 - **This example predicts at T = 2 s,** not at the headline T = 1 s, because of where its measurements end. At 1 s the model gives 345 Mbps for the same test. [Both predictions for all three examples](README.md#run-it) are in the README.
 - **The first call may be slow.** After a quiet period it's a Lambda cold start (2.5 s when measured, against 0.17 s warm).
-- **If the URL is down,** [this screenshot](docs/images/lambda-predict.png) shows the same call, and the local path below runs the same model.
+- **If the custom domain is down,** call the Lambda directly:
+
+  ```bash
+  curl -s -X POST https://mlcau643bl7fhnel5x2r543iba0ymfyf.lambda-url.us-east-1.on.aws/predict/example/fast
+  ```
+
+  If that fails too, [this screenshot](docs/images/lambda-predict.png) shows the same call, and the local path below runs the same model.
 
 ## Start here (2 min)
 
@@ -156,7 +162,7 @@ Points are the rubric maximums.
   - README "Deploy", with the commands; every step is in [terraform/README.md](terraform/README.md)
   - live URL: https://pathtrack.jennasrunbooks.com (CloudFront in front of the Lambda Function URL)
   - a [screenshot](docs/images/lambda-predict.png) of the live API answering a request
-- **Verify:** run the one-command demo at the top of this file. If the URL is down when you review, the screenshot shows the same call.
+- **Verify:** run the one-command demo at the top of this file. The fallbacks are listed there too.
 
 ## Numbers, measured not guessed
 

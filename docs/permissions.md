@@ -83,7 +83,7 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 
 ## Hosting
 
-**(pending, plan lines 12–13)** The Terraform for ECR, Lambda, CloudFront and the certificate is in [`terraform/`](../terraform/README.md), not applied yet; kind comes later. All AWS resources are in `us-east-1`, created by Terraform that the maintainer applies from the host.
+ECR, the Lambda, CloudFront and the certificate have been live since Dec 24, 2026; their Terraform is in [`terraform/`](../terraform/README.md). All AWS resources are in `us-east-1`, created by Terraform that the maintainer applies from the host.
 
 - **Lambda:** the container image from a `pt-` ECR repository, 512 MB, Function URL with auth `NONE`, reserved concurrency 5, 7-day log retention.
   - **Who can invoke it:** anyone, through the Function URL only. The function's policy allows `lambda:InvokeFunctionUrl`, and `lambda:InvokeFunction` only for calls that come through the URL.
@@ -95,7 +95,7 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 - **Cost:** no PathTrack budget; the AWS Organization's overall budget covers this account. Every resource is tagged `project = "pathtrack"` and `managed-by = "terraform"`.
 - **State:** in a private, versioned S3 bucket in the same account. Terraform state, saved plans and `*.tfvars` are never committed.
 - **Settings:** from the gitignored `.env` on the host. `make tf-apply` shows the saved plan and asks first, and refuses to run in CI or without a terminal.
-- **kind (Should):** runs locally on the maintainer's machine only, with nothing exposed publicly.
+- **kind (Should) (pending, plan line 13):** will run locally on the maintainer's machine only, with nothing exposed publicly.
 
 ## Data
 
