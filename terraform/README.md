@@ -19,6 +19,8 @@ The Lambda, its URL, log group and role exist only when `IMAGE_TAG` is set, beca
 
 You need Terraform 1.13 or later (1.x), the AWS CLI v2, Docker, and an AWS CLI profile for the PathTrack account. Run everything from the repo root.
 
+The plain `terraform output` commands below start with `AWS_PROFILE=pathtrack` because they read the state from S3, and only the `make` targets set the profile for you. If you changed the profile in `.env`, use that name.
+
 1. **Settings.** Copy `.env.example` to `.env` and set `NAME_SUFFIX`, or leave it empty if there's no state bucket yet. The AWS profile defaults to `pathtrack` and the region to `us-east-1`; uncomment their lines to change them. `AWS_PROFILE` and `AWS_REGION` set in your shell are ignored.
 2. **State bucket, once per account.** If it generates a `NAME_SUFFIX`, add that to `.env` before going on.
 
@@ -53,7 +55,7 @@ You need Terraform 1.13 or later (1.x), the AWS CLI v2, Docker, and an AWS CLI p
 7. **Try it.** The first request is a cold start and takes longer.
 
    ```bash
-   URL=$(terraform -chdir=terraform output -raw function_url)
+   URL=$(AWS_PROFILE=pathtrack terraform -chdir=terraform output -raw function_url)
    curl -s "${URL}healthz"
    curl -s -X POST "${URL}predict/example/fast"
    ```
@@ -80,7 +82,7 @@ DNS is at Namecheap, so Terraform prints the records and you add them by hand. T
 
    ```bash
    make tf-plan tf-apply IMAGE_TAG=<tag>
-   terraform -chdir=terraform output certificate_validation_cname
+   AWS_PROFILE=pathtrack terraform -chdir=terraform output certificate_validation_cname
    ```
 
 2. **Validation record.** Add it at Namecheap:
@@ -99,7 +101,7 @@ DNS is at Namecheap, so Terraform prints the records and you add them by hand. T
 
    ```bash
    make tf-plan tf-apply IMAGE_TAG=<tag>
-   terraform -chdir=terraform output cloudfront_domain
+   AWS_PROFILE=pathtrack terraform -chdir=terraform output cloudfront_domain
    ```
 
 4. **Domain record.** Add it at Namecheap, and remove any other record with the host `pathtrack`:
