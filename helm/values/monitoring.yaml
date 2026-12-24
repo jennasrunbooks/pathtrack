@@ -1,0 +1,68 @@
+# kube-prometheus-stack values for a local kind cluster: Prometheus and Grafana,
+# nothing persisted. Installed by `make deploy-kind`, which pins the chart version.
+
+grafana:
+  # The chart generates the admin password; helm/README.md shows how to read it.
+  persistence:
+    enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+prometheus:
+  prometheusSpec:
+    # No storageSpec, so metrics live in an emptyDir and go when the pod does.
+    retention: 1d
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+
+  # Scrapes every PathTrack pod's /metrics through the Service's `http` port. It's
+  # here and not in the pathtrack chart, so that chart installs without the
+  # ServiceMonitor CRD.
+  additionalServiceMonitors:
+    - name: pathtrack
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: pathtrack
+      namespaceSelector:
+        matchNames:
+          - pathtrack
+      endpoints:
+        - port: http
+          path: /metrics
+          interval: 15s
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+
+# No alerts to route.
+alertmanager:
+  enabled: false
+
+# On kind these aren't reachable from Prometheus by default and would show as down.
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeScheduler:
+  enabled: false

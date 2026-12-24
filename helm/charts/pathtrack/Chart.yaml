@@ -1,0 +1,7 @@
+apiVersion: v2
+name: pathtrack
+description: PathTrack API (FastAPI + ONNX Runtime) with a HorizontalPodAutoscaler.
+type: application
+version: 0.1.0
+# The pathtrack package version (src/pathtrack/__init__.py). Also the default image tag.
+appVersion: "0.1.0"
