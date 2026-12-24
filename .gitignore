@@ -234,6 +234,7 @@ checkpoints/
 *.tfstate
 *.tfstate.*
 *.tfvars
+terraform/tfplan
 crash.log
 
 # Claude Code (personal)
