@@ -9,12 +9,17 @@ Creates what the live API runs on, in `us-east-1`. The maintainer applies it fro
 | Function URL | (AWS assigns it) | public, auth `NONE` |
 | Log group | `/aws/lambda/pt-api-use1-<suffix>` | 7-day retention; Lambda's own naming |
 | Execution role | `pt-api-role-<suffix>` | AWS's basic logging policy only |
+| ACM certificate | for `CUSTOM_DOMAIN` | optional; always in `us-east-1` |
+| CloudFront distribution | `pt-cdn-<suffix>` (its comment) | optional; origin is the Function URL |
+| CloudFront cache policy | `pt-page-<suffix>` | optional; caches `/` for 5 minutes |
 
-The last four exist only when `IMAGE_TAG` is set, because a Lambda function can't be created before its image is in ECR.
+The Lambda, its URL, log group and role exist only when `IMAGE_TAG` is set, because a Lambda function can't be created before its image is in ECR. The last three are for the [custom domain](#custom-domain).
 
 ## Deploy
 
 You need Terraform 1.13 or later (1.x), the AWS CLI v2, Docker, and an AWS CLI profile for the PathTrack account. Run everything from the repo root.
+
+The plain `terraform output` commands below start with `AWS_PROFILE=pathtrack` because they read the state from S3, and only the `make` targets set the profile for you. If you changed the profile in `.env`, use that name.
 
 1. **Settings.** Copy `.env.example` to `.env` and set `NAME_SUFFIX`, or leave it empty if there's no state bucket yet. The AWS profile defaults to `pathtrack` and the region to `us-east-1`; uncomment their lines to change them. `AWS_PROFILE` and `AWS_REGION` set in your shell are ignored.
 2. **State bucket, once per account.** If it generates a `NAME_SUFFIX`, add that to `.env` before going on.
@@ -50,14 +55,78 @@ You need Terraform 1.13 or later (1.x), the AWS CLI v2, Docker, and an AWS CLI p
 7. **Try it.** The first request is a cold start and takes longer.
 
    ```bash
-   URL=$(terraform -chdir=terraform output -raw function_url)
+   URL=$(AWS_PROFILE=pathtrack terraform -chdir=terraform output -raw function_url)
    curl -s "${URL}healthz"
    curl -s -X POST "${URL}predict/example/fast"
    ```
 
 To deploy a new version, commit and repeat steps 5 and 6.
 
-> **After the first deploy, always pass `IMAGE_TAG` to `make tf-plan`.** Without it, the plan destroys the function, and a recreated function gets a new URL. `tf-plan` prints a warning when the tag is missing.
+> **After the first deploy, always pass `IMAGE_TAG` to `make tf-plan`.** Without it, the plan destroys the function and the CloudFront distribution. A recreated function gets a new URL, and a recreated distribution a new `*.cloudfront.net` name. `tf-plan` prints a warning when the tag is missing.
+
+## Custom domain
+
+Optional: serves the API at `https://pathtrack.jennasrunbooks.com` through CloudFront. The Function URL keeps working, with or without it.
+
+DNS is at Namecheap, so Terraform prints the records and you add them by hand. That takes two applies: CloudFront only accepts a certificate that's already issued, and ACM only issues it once it finds the validation record.
+
+**In Namecheap** (Domain List → Manage → Advanced DNS), the *Host* field takes only the part before `.jennasrunbooks.com`; Namecheap adds the rest. Leave out trailing dots.
+
+1. **Certificate.** Add this to `.env`, so that every later plan has it:
+
+   ```bash
+   CUSTOM_DOMAIN=pathtrack.jennasrunbooks.com
+   ```
+
+   Then apply and print the validation record. This step doesn't need the Lambda; if it's already deployed, pass its tag.
+
+   ```bash
+   make tf-plan tf-apply IMAGE_TAG=<tag>
+   AWS_PROFILE=pathtrack terraform -chdir=terraform output certificate_validation_cname
+   ```
+
+2. **Validation record.** Add it at Namecheap:
+
+   | Type | Host | Value |
+   |---|---|---|
+   | CNAME | the output's `name`, up to `.pathtrack` (`_<hash>.pathtrack`) | the output's `value` |
+
+   Wait until the certificate shows **Issued** in the ACM console (`us-east-1`). It usually takes minutes, sometimes hours. **Keep this record for good:** ACM also uses it to renew the certificate.
+
+3. **Distribution.** Add this to `.env`, then apply. The Lambda must be deployed, or be part of the same plan. CloudFront takes several minutes.
+
+   ```bash
+   CERTIFICATE_ISSUED=true
+   ```
+
+   ```bash
+   make tf-plan tf-apply IMAGE_TAG=<tag>
+   AWS_PROFILE=pathtrack terraform -chdir=terraform output cloudfront_domain
+   ```
+
+4. **Domain record.** Add it at Namecheap, and remove any other record with the host `pathtrack`:
+
+   | Type | Host | Value |
+   |---|---|---|
+   | CNAME | `pathtrack` | the `cloudfront_domain` output |
+
+5. **Try it.**
+
+   ```bash
+   curl -s https://pathtrack.jennasrunbooks.com/healthz
+   curl -s -X POST https://pathtrack.jennasrunbooks.com/predict/example/fast
+   ```
+
+   If the name doesn't resolve yet, use the `*.cloudfront.net` name instead: it works without the Namecheap record.
+
+**Caching.** Only `/` is cached, for 5 minutes, so the results page can be that far behind a deploy. Every other path goes to the Lambda each time.
+
+**If it fails:**
+
+- **The certificate stays "Pending validation".** Compare `dig +short CNAME <output name>` with the output's value. A doubled domain (`….jennasrunbooks.com.jennasrunbooks.com`) is the usual mistake. If the domain has CAA records, one must allow `amazon.com`.
+- **"Your account must be verified before you can add new CloudFront resources".** AWS sometimes blocks new accounts. Open a support case (Account and billing), and use the Function URL until it's resolved.
+
+To take it down, remove the `pathtrack` record at Namecheap, comment out both settings and apply with the current `IMAGE_TAG`. The Lambda and its URL don't change.
 
 ## Settings you might need to change
 

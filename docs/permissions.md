@@ -83,13 +83,15 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 
 ## Hosting
 
-**(pending, plan lines 12–13)** The Terraform for ECR and Lambda is in [`terraform/`](../terraform/README.md), not applied yet; CloudFront and kind come later. All AWS resources are in `us-east-1`, created by Terraform that the maintainer applies from the host.
+**(pending, plan lines 12–13)** The Terraform for ECR, Lambda, CloudFront and the certificate is in [`terraform/`](../terraform/README.md), not applied yet; kind comes later. All AWS resources are in `us-east-1`, created by Terraform that the maintainer applies from the host.
 
 - **Lambda:** the container image from a `pt-` ECR repository, 512 MB, Function URL with auth `NONE`, reserved concurrency 5, 7-day log retention.
   - **Who can invoke it:** anyone, through the Function URL only. The function's policy allows `lambda:InvokeFunctionUrl`, and `lambda:InvokeFunction` only for calls that come through the URL.
   - **What it can do in AWS:** write its own logs. Its role has AWS's basic logging policy and nothing else.
   - **Reserved concurrency can be unset** (`RESERVED_CONCURRENCY=-1`). A new AWS account often has a concurrency limit of 10, and AWS then rejects any reservation. The account limit of 10 caps cost in that case.
-- **CloudFront + ACM (Should):** `pathtrack.jennasrunbooks.com`, all HTTP methods allowed, caching off for `/predict*`, `/healthz`, `/docs` and `/metrics`. DNS is at Namecheap, maintained by hand.
+- **CloudFront + ACM (Should):** `pathtrack.jennasrunbooks.com`, all HTTP methods allowed, HTTP redirected to HTTPS, caching off for everything except `/` (5 minutes). DNS is at Namecheap, maintained by hand.
+  - **It isn't an access control.** The Function URL stays public next to it (see [Accepted gaps](#accepted-gaps)), and both share the same concurrency cap.
+  - **Off by default:** it exists only when `CUSTOM_DOMAIN` and `CERTIFICATE_ISSUED` are set in `.env`.
 - **Cost:** no PathTrack budget; the AWS Organization's overall budget covers this account. Every resource is tagged `project = "pathtrack"` and `managed-by = "terraform"`.
 - **State:** in a private, versioned S3 bucket in the same account. Terraform state, saved plans and `*.tfvars` are never committed.
 - **Settings:** from the gitignored `.env` on the host. `make tf-apply` shows the saved plan and asks first, and refuses to run in CI or without a terminal.

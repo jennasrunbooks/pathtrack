@@ -61,3 +61,21 @@ variable "reserved_concurrency" {
     error_message = "reserved_concurrency must be -1 (no reservation) or a whole number from 0 up."
   }
 }
+
+variable "custom_domain" {
+  description = "Domain to serve the API at through CloudFront, such as api.example.com. Null: no certificate or distribution, only the Function URL."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.custom_domain == null || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.custom_domain))
+    error_message = "custom_domain must be null or a lowercase domain name, without https:// or a trailing dot."
+  }
+}
+
+variable "certificate_issued" {
+  description = "Set to true once ACM shows the custom domain's certificate as Issued: it adds the CloudFront distribution."
+  type        = bool
+  default     = false
+  nullable    = false
+}
