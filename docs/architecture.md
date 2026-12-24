@@ -139,7 +139,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `countries` | top 30 country codes by training tests |
 | `n_train_rows`, `n_train_tests` | training rows (one per test and T) and distinct tests |
 
-**`web/results.json`**: errors are fractions (0.21 = 21%).
+**`web/results.json`**: every score `train.py` measured. Errors are stored as fractions (0.21 = 21%). Its keys:
 
 | Key | Content |
 |---|---|
