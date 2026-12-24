@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<!-- PathTrack results page, served by predict.py at GET /. No build step and no
+     external files. Every result comes from results.json (written by train.py);
+     tests/test_api.py checks that none is typed in here. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>PathTrack: a speed test's result, early</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fbfcfc; --text: #17242a; --muted: #52646c; --line: #d3dcdf;
+    --accent: #0b6470; --tint: #e6f0f1; --error: #a32a1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11191d; --text: #e4ecee; --muted: #a0b1b8; --line: #32424a;
+      --accent: #74c7d2; --tint: #1b2b31; --error: #ff9c8c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto; max-width: 46rem; padding: 2.5rem 1.25rem 3rem;
+    background: var(--bg); color: var(--text);
+    font: 1rem/1.6 system-ui, sans-serif;
+  }
+  h1 { margin: 0 0 .75rem; font-size: 2rem; line-height: 1.2; }
+  h2 { margin: 2.75rem 0 .5rem; font-size: 1.3rem; line-height: 1.3; }
+  p { margin: 0 0 1rem; max-width: 65ch; }
+  a { color: var(--accent); text-underline-offset: .15em; }
+  code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .875rem; }
+  code { overflow-wrap: anywhere; }
+  nav { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; }
+  nav a { padding: .25rem 0; }
+  .note { color: var(--muted); font-size: .9rem; }
+  .error { color: var(--error); }
+
+  table {
+    width: 100%; margin: 1.25rem 0 1rem; border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  caption { padding-bottom: .5rem; text-align: left; color: var(--muted); font-size: .9rem; }
+  th, td { padding: .4rem .5rem; text-align: right; vertical-align: top; }
+  th { font-weight: 400; }
+  thead th { border-bottom: 1px solid var(--text); font-weight: 600; white-space: nowrap; }
+  th:first-child { text-align: left; }
+  tbody .set th { padding-top: 1.5rem; border-bottom: 1px solid var(--line); font-weight: 600; }
+  .set span { display: block; color: var(--muted); font-size: .875rem; font-weight: 400; }
+  .served { background: var(--tint); }
+  .served th, .served td { font-weight: 600; }
+  .context th, .context td { color: var(--muted); font-size: .875rem; }
+
+  .examples { margin: 0; padding: 0; list-style: none; }
+  .examples li { padding: 1rem 0; border-top: 1px solid var(--line); }
+  .examples p { margin: 0 0 .5rem; }
+  .examples code { display: block; margin-bottom: .75rem; }
+  button {
+    min-height: 2.75rem; padding: .5rem 1rem; border: 1px solid var(--accent);
+    border-radius: .25rem; background: transparent; color: var(--accent);
+    font: inherit; cursor: pointer;
+  }
+  button:hover { background: var(--tint); }
+  button:disabled { cursor: wait; opacity: .6; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  output { display: block; }
+  output p { margin: .75rem 0 .5rem; }
+  pre { margin: 0; padding: .75rem; overflow-x: auto; background: var(--tint); }
+</style>
+</head>
+<body>
+<header>
+  <h1>PathTrack</h1>
+  <p>PathTrack predicts the final download speed of an M-Lab ndt7 speed test from
+  what the server measures in its first 1, 2 or 3 seconds. With a good enough
+  prediction, the test can stop early instead of running for about 10 seconds.</p>
+  <nav aria-label="Project links">
+    <a href="docs">API docs</a>
+    <a href="https://github.com/jennasrunbooks/pathtrack">Code on GitHub</a>
+    <a href="results.json">All results (JSON)</a>
+  </nav>
+</header>
+
+<main>
+  <section aria-labelledby="results">
+    <h2 id="results">How far off the predictions are</h2>
+    <p>Each error is the median relative error: half of the tests were predicted
+    more closely than this, half less closely. Lower is better.</p>
+    <div id="table" aria-live="polite"><p class="note">Loading results…</p></div>
+    <noscript><p>The table needs JavaScript. The same numbers are in
+    <a href="results.json">results.json</a>.</p></noscript>
+    <p class="note">Compare models within one set, not between sets: some sets are
+    easier for every model, the baselines included. Tests are left out at a given
+    time if they had already ended or had fewer than two measurements. Data already
+    sent is counted at the last measurement up to that time, so it's slightly low.</p>
+  </section>
+
+  <section aria-labelledby="examples">
+    <h2 id="examples">Try a prediction</h2>
+    <p>Three real tests from the test week, which the model never trained on. Their
+    real final speeds are in the
+    <a href="https://github.com/jennasrunbooks/pathtrack/blob/main/examples/README.md">examples
+    README</a>.</p>
+    <ul class="examples">
+      <li data-example="fast">
+        <p><strong>Fast:</strong> a fast connection in Brazil.</p>
+        <code>curl -X POST /predict/example/fast</code>
+        <button type="button">Run the fast example</button>
+        <output></output>
+      </li>
+      <li data-example="slow">
+        <p><strong>Slow:</strong> a slow connection in the Philippines.</p>
+        <code>curl -X POST /predict/example/slow</code>
+        <button type="button">Run the slow example</button>
+        <output></output>
+      </li>
+      <li data-example="lossy">
+        <p><strong>Lossy:</strong> a connection in Guadeloupe that lost many packets.</p>
+        <code>curl -X POST /predict/example/lossy</code>
+        <button type="button">Run the lossy example</button>
+        <output></output>
+      </li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <h2>Data</h2>
+  <p><em>The M-Lab NDT Data Set, 2026-10-26 to 2026-11-22</em>, from
+  <a href="https://www.measurementlab.net/">Measurement Lab</a>, released under
+  <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>.</p>
+  <p class="note" id="version"></p>
+</footer>
+
+<script>
+"use strict";
+
+// An element with text and child nodes. Text only, never HTML.
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+const percent = (x, digits) => (100 * x).toFixed(digits) + "%";
+const count = (n) => n.toLocaleString("en-US");
+
+function row(label, className, cells) {
+  return el("tr", { className },
+    el("th", { scope: "row" }, label),
+    ...cells.map((text) => el("td", {}, text)));
+}
+
+function resultsTable(results) {
+  const holdout = results.asn_holdout;
+  const sets = [
+    ["test", "Test week", "Nov 16–22, after all the training data"],
+    ["asn_holdout", "Networks the model has never seen",
+      `${count(holdout.n_asns)} networks kept out of training`],
+    ["asn_holdout_ex_largest", "Never-seen networks, without the largest",
+      `leaves out AS${holdout.largest_asn}, ` +
+      `${percent(holdout.largest_asn_share, 0)} of the tests above`],
+  ];
+  const models = [
+    ["served", `${results.model.name} (served)`],
+    ["baseline_a", "Baseline: speed so far"],
+    ["baseline_b", "Baseline: BBR’s bandwidth estimate"],
+  ];
+  const times = results.sets.test.served.map((r) => r.T);
+  // One cell per time, matched on T rather than on position.
+  const cells = (rows, text) =>
+    times.map((T) => text(rows.find((r) => r.T === T)));
+
+  const table = el("table", {},
+    el("caption", {}, "Median relative error, by how much of the test the model sees"),
+    el("thead", {}, el("tr", {},
+      el("th", { scope: "col" }, "Seconds seen"),
+      ...times.map((T) => el("th", { scope: "col" }, `${T} s`)))));
+
+  for (const [key, title, detail] of sets) {
+    const set = results.sets[key];
+    const total = count(set.served[0].n_total);
+    table.append(el("tbody", {},
+      el("tr", { className: "set" },
+        el("th", { scope: "rowgroup", colSpan: times.length + 1 },
+          title, el("span", {}, `${total} tests; ${detail}`))),
+      ...models.map(([model, label]) =>
+        row(label, model, cells(set[model], (r) => percent(r.mdre, 1)))),
+      row("Tests left out", "context",
+        cells(set.served, (r) => percent(r.share_excluded, 1))),
+      row("Data already sent (median)", "context",
+        cells(results.bytes_sent[key], (r) => percent(r.median_share, 0)))));
+  }
+  return table;
+}
+
+async function getJson(url, options) {
+  const response = await fetch(url, options);
+  if (!response.ok) throw new Error(`the server answered ${response.status}`);
+  return response.json();
+}
+
+async function showResults() {
+  const target = document.getElementById("table");
+  try {
+    const results = await getJson("results.json");
+    target.replaceChildren(resultsTable(results));
+    document.getElementById("version").textContent =
+      `Model version ${results.model_version}`;
+  } catch (error) {
+    target.replaceChildren(el("p", { className: "error" },
+      `Couldn’t load the results: ${error.message}. Reload the page to try again.`));
+  }
+}
+
+function setUpExample(item) {
+  const url = new URL(`predict/example/${item.dataset.example}`, document.baseURI);
+  const button = item.querySelector("button");
+  const output = item.querySelector("output");
+  item.querySelector("code").textContent = `curl -X POST ${url}`;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const p = await getJson(url, { method: "POST" });
+      output.replaceChildren(
+        el("p", {}, `Predicted ${p.predicted_mbps} Mbps from the first ${p.T_s} s. ` +
+          `Advice: ${p.decision}.`),
+        el("pre", { tabIndex: 0 }, JSON.stringify(p, null, 2)));
+    } catch (error) {
+      output.replaceChildren(el("p", { className: "error" },
+        `The example didn’t run: ${error.message}. Try again in a moment.`));
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+showResults();
+document.querySelectorAll("[data-example]").forEach(setUpExample);
+</script>
+</body>
+</html>

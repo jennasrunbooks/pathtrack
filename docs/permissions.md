@@ -79,7 +79,7 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 - **Build context:** `.dockerignore` is an allowlist, so `.git`, `data/` and local environment files never reach the image build.
 - **Port:** listens on `$PORT` (default 8080).
 - **Secrets:** none; the service holds no user data.
-- **Endpoints:** all public and unauthenticated (`/predict`, `/predict/example/{name}`, `/`, `/healthz`, `/metrics`, `/docs`).
+- **Endpoints:** all public and unauthenticated (`/predict`, `/predict/example/{name}`, `/`, `/results.json`, `/healthz`, `/metrics`, `/docs`).
 
 ## Hosting
 
