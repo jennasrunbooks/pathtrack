@@ -1,0 +1,69 @@
+# `make tf-plan` sets these from .env and the command line, as TF_VAR_*.
+
+variable "region" {
+  description = "AWS region. us-east-1, because CloudFront needs its certificate there."
+  type        = string
+  default     = "us-east-1"
+}
+
+variable "aws_profile" {
+  description = "AWS CLI profile of the PathTrack account."
+  type        = string
+  default     = "pathtrack"
+}
+
+variable "name_suffix" {
+  description = "Suffix that makes resource names unique (NAME_SUFFIX in .env)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9]{4,8}$", var.name_suffix))
+    error_message = "name_suffix must be 4 to 8 lowercase letters or digits."
+  }
+}
+
+variable "image_tag" {
+  description = "ECR tag of the image to run. The Lambda resources exist only when it's set: null after a deploy plans to destroy them."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.image_tag == null || can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.image_tag))
+    error_message = "image_tag must be null or a valid image tag."
+  }
+}
+
+variable "budget_email" {
+  description = "Address that gets the budget alert (BUDGET_EMAIL in .env)."
+  type        = string
+  sensitive   = true
+}
+
+variable "lambda_architecture" {
+  description = "Lambda CPU architecture. It must match the platform the image was built for."
+  type        = string
+  default     = "arm64"
+
+  validation {
+    condition     = contains(["arm64", "x86_64"], var.lambda_architecture)
+    error_message = "lambda_architecture must be arm64 or x86_64."
+  }
+}
+
+variable "lambda_memory_mb" {
+  description = "Lambda memory, MB. CPU scales with it."
+  type        = number
+  default     = 512
+}
+
+variable "reserved_concurrency" {
+  description = "Most copies of the function that can run at once, which caps cost. -1 reserves nothing, for accounts whose concurrency limit is too low to allow a reservation."
+  type        = number
+  default     = 5
+  nullable    = false
+
+  validation {
+    condition     = var.reserved_concurrency >= -1 && floor(var.reserved_concurrency) == var.reserved_concurrency
+    error_message = "reserved_concurrency must be -1 (no reservation) or a whole number from 0 up."
+  }
+}

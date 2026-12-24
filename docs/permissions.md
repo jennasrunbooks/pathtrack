@@ -21,7 +21,7 @@ Risks we know about and accept, with what limits each one.
 
 | Gap | Why we accept it | What limits it |
 |---|---|---|
-| **The Lambda Function URL is reachable without CloudFront.** Auth is `NONE` | Restricting it to CloudFront (Origin Access Control + IAM auth) would need a signed payload hash on every `POST /predict` and break the plain `curl` demo | Reserved concurrency 5 caps cost; $10/month budget alert; the service holds no secrets or user data (decision of 2026-12-12) |
+| **The Lambda Function URL is reachable without CloudFront.** Auth is `NONE` | Restricting it to CloudFront (Origin Access Control + IAM auth) would need a signed payload hash on every `POST /predict` and break the plain `curl` demo | Reserved concurrency 5 caps cost (or the account's own concurrency limit, see [Hosting](#hosting)); $10/month budget alert; the service holds no secrets or user data (decision of 2026-12-12) |
 | **The devcontainer has open outbound network access** | `uv` needs PyPI and the PyTorch CPU index; `tflint --init` downloads its pinned AWS ruleset | No credentials in the container besides the repo-scoped GitHub token; rootless, all capabilities dropped; AGENTS.md forbids running downloaded binaries (hard rule 10) |
 | **Agents can push to any branch except `main`** | The fine-grained token can't be scoped per branch, and each agent needs its own working branches | The `main` ruleset (see [GitHub settings](#github-settings)): every change reaches `main` only through an approved PR that Jenna merges |
 | **The maintainer can push directly to `main`** | Admin access, kept for docs and small fixes | Code changes go through a PR and CI by convention |
@@ -83,12 +83,16 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 
 ## Hosting
 
-**(pending, plan lines 12–13)** All AWS resources are in `us-east-1`, created by Terraform that the maintainer applies from the host.
+**(pending, plan lines 12–13)** The Terraform for ECR, Lambda and the budget is in [`terraform/`](../terraform/README.md), not applied yet; CloudFront and kind come later. All AWS resources are in `us-east-1`, created by Terraform that the maintainer applies from the host.
 
 - **Lambda:** the container image from a `pt-` ECR repository, 512 MB, Function URL with auth `NONE`, reserved concurrency 5, 7-day log retention.
+  - **Who can invoke it:** anyone, through the Function URL only. The function's policy allows `lambda:InvokeFunctionUrl`, and `lambda:InvokeFunction` only for calls that come through the URL.
+  - **What it can do in AWS:** write its own logs. Its role has AWS's basic logging policy and nothing else.
+  - **Reserved concurrency can be unset** (`RESERVED_CONCURRENCY=-1`). A new AWS account often has a concurrency limit of 10, and AWS then rejects any reservation. The account limit of 10 caps cost in that case.
 - **CloudFront + ACM (Should):** `pathtrack.jennasrunbooks.com`, all HTTP methods allowed, caching off for `/predict*`, `/healthz`, `/docs` and `/metrics`. DNS is at Namecheap, maintained by hand.
 - **Cost:** a $10/month budget with an email alert at 50%; every resource tagged `project = "pathtrack"` and `managed-by = "terraform"`.
-- **State:** Terraform state and `*.tfvars` are never committed.
+- **State:** in a private, versioned S3 bucket in the same account. Terraform state, saved plans and `*.tfvars` are never committed.
+- **Settings:** from the gitignored `.env` on the host. `make tf-apply` shows the saved plan and asks first, and refuses to run in CI or without a terminal.
 - **kind (Should):** runs locally on the maintainer's machine only, with nothing exposed publicly.
 
 ## Data

@@ -18,12 +18,36 @@ PER_DAY       ?= 4000
 # Service image tag for the docker-* targets.
 IMAGE ?= pathtrack
 
+# Lambda architecture: arm64 or x86_64. Unset means this machine's platform for
+# docker-build, and arm64 for ecr-push and tf-plan.
+LAMBDA_ARCH ?=
+
+# $(call load_env,<required variables>): starts a host-only recipe. Exports the
+# settings in .env, and fails with the name of a missing one, never a value.
+# The four settings in .env.example come only from .env, so a value left over in
+# the shell can't point Terraform at another account. The optional ones can also
+# be set on the command line, which wins over .env.
+OPTIONAL_SETTINGS := IMAGE_TAG LAMBDA_ARCH RESERVED_CONCURRENCY
+define load_env
+set -euo pipefail; \
+if [ ! -f .env ]; then \
+	echo "$@: no .env file; copy .env.example to .env and fill it in" >&2; exit 1; \
+fi; \
+unset AWS_PROFILE AWS_REGION NAME_SUFFIX BUDGET_EMAIL; \
+set -a; . ./.env; \
+$(foreach v,$(OPTIONAL_SETTINGS),$(if $($(v)),$(v)='$($(v))';)) \
+set +a; \
+for v in $(1); do \
+	if [ -z "$${!v:-}" ]; then echo "$@: $$v is not set in .env" >&2; exit 1; fi; \
+done
+endef
+
 # $(call not_yet,<plan line>)
 not_yet = echo "not yet: plan line $(1)" >&2; exit 1
 
 .PHONY: help extract data train train-all serve test lint typecheck \
-	docker-build docker-run docker-check ecr-push tf-check helm-lint \
-	kind-up deploy-kind loadtest down
+	docker-build docker-run docker-check ecr-push bootstrap tf-init tf-plan \
+	tf-apply tf-check helm-lint kind-up deploy-kind loadtest down
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -91,9 +115,11 @@ serve: ## Run the API locally on port PORT (default 8080)
 	uv run uvicorn predict:app --port $${PORT:-8080}
 
 # --provenance=false: AWS Lambda rejects the image index that BuildKit's default
-# attestations produce.
+# attestations produce. LAMBDA_ARCH=x86_64 (or arm64) builds for that platform.
 docker-build: ## Build the service image (host only)
-	docker build --provenance=false --tag $(IMAGE) .
+	docker build --provenance=false \
+		$(if $(LAMBDA_ARCH),--platform linux/$(patsubst x86_64,amd64,$(LAMBDA_ARCH))) \
+		--tag $(IMAGE) .
 
 docker-run: ## Run the image on localhost:PORT, default 8080 (host only)
 	docker run --rm --publish $${PORT:-8080}:8080 $(IMAGE)
@@ -110,8 +136,76 @@ docker-check: ## Print the image's size and packages; fail on training ones (hos
 		echo "docker-check: training packages in the image" >&2; exit 1; \
 	fi
 
-ecr-push: ## Push the image to ECR (maintainer only, on the host)
-	@$(call not_yet,12)
+# --- AWS (maintainer only, on the host; steps in terraform/README.md) ---------
+
+bootstrap: ## Create the Terraform state bucket, once per account (host only)
+	@$(call load_env,AWS_PROFILE AWS_REGION); \
+	scripts/bootstrap-state.sh
+
+tf-init: ## terraform init with the S3 state bucket from .env (host only)
+	@$(call load_env,AWS_PROFILE AWS_REGION NAME_SUFFIX); \
+	terraform -chdir=$(TF_DIR) init \
+		-backend-config="bucket=pt-tfstate-$$NAME_SUFFIX" \
+		-backend-config="region=$$AWS_REGION"
+
+# Without IMAGE_TAG the plan has no Lambda: right for the first apply, but after a
+# deploy it would destroy the function.
+tf-plan: ## Save a Terraform plan; IMAGE_TAG=<tag> includes the Lambda (host only)
+	@$(call load_env,AWS_PROFILE AWS_REGION NAME_SUFFIX BUDGET_EMAIL); \
+	export TF_VAR_aws_profile="$$AWS_PROFILE" TF_VAR_region="$$AWS_REGION"; \
+	export TF_VAR_name_suffix="$$NAME_SUFFIX" TF_VAR_budget_email="$$BUDGET_EMAIL"; \
+	if [ -n "$${IMAGE_TAG:-}" ]; then export TF_VAR_image_tag="$$IMAGE_TAG"; fi; \
+	if [ -n "$${LAMBDA_ARCH:-}" ]; then \
+		export TF_VAR_lambda_architecture="$$LAMBDA_ARCH"; \
+	fi; \
+	if [ -n "$${RESERVED_CONCURRENCY:-}" ]; then \
+		export TF_VAR_reserved_concurrency="$$RESERVED_CONCURRENCY"; \
+	fi; \
+	terraform -chdir=$(TF_DIR) plan -out=tfplan; \
+	if [ -z "$${IMAGE_TAG:-}" ]; then \
+		echo "tf-plan: no IMAGE_TAG, so this plan has no Lambda." \
+			"If one is deployed, applying this plan DESTROYS it."; \
+	fi
+
+# `terraform apply <plan file>` doesn't ask for confirmation, so this does.
+tf-apply: ## Show the saved plan, ask, then apply it (host only)
+	@$(call load_env,AWS_PROFILE AWS_REGION); \
+	if [ -n "$${CI:-}" ] || [ ! -t 0 ] || [ ! -t 1 ]; then \
+		echo "tf-apply: needs a person at a terminal; not running" >&2; exit 1; \
+	fi; \
+	if [ ! -f $(TF_DIR)/tfplan ]; then \
+		echo "tf-apply: no saved plan; run make tf-plan first" >&2; exit 1; \
+	fi; \
+	terraform -chdir=$(TF_DIR) show tfplan; \
+	read -r -p "Apply this plan? Type yes: " reply; \
+	if [ "$$reply" != yes ]; then echo "tf-apply: nothing applied" >&2; exit 1; fi; \
+	terraform -chdir=$(TF_DIR) apply tfplan; \
+	rm -f $(TF_DIR)/tfplan
+
+# Builds for the Lambda's platform rather than pushing whatever docker-build last
+# made. The default tag is <commit>-<architecture>, so it says what's inside.
+ecr-push: ## Build the image for the Lambda and push it to ECR (host only)
+	@$(call load_env,AWS_PROFILE AWS_REGION); \
+	arch="$${LAMBDA_ARCH:-arm64}"; \
+	case "$$arch" in \
+		arm64) platform=linux/arm64 ;; \
+		x86_64) platform=linux/amd64 ;; \
+		*) echo "ecr-push: LAMBDA_ARCH must be arm64 or x86_64" >&2; exit 1 ;; \
+	esac; \
+	if [ -z "$${IMAGE_TAG:-}" ]; then \
+		if [ -n "$$(git status --porcelain)" ]; then \
+			echo "ecr-push: uncommitted changes; commit them or set IMAGE_TAG" >&2; \
+			exit 1; \
+		fi; \
+		IMAGE_TAG="$$(git rev-parse --short=12 HEAD)-$$arch"; \
+	fi; \
+	repo="$$(terraform -chdir=$(TF_DIR) output -raw ecr_repository_url)"; \
+	docker build --provenance=false --platform "$$platform" \
+		--tag "$$repo:$$IMAGE_TAG" .; \
+	aws ecr get-login-password --region "$$AWS_REGION" | \
+		docker login --username AWS --password-stdin "$${repo%%/*}"; \
+	docker push "$$repo:$$IMAGE_TAG"; \
+	echo "Next: make tf-plan tf-apply IMAGE_TAG=$$IMAGE_TAG LAMBDA_ARCH=$$arch"
 
 # --- Kubernetes on kind (stubs; maintainer only, on the host) ----------------
 
