@@ -129,7 +129,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 - output `probabilities`: float32 `(batch, 2)`; column 1 is the probability that the served model's error at T is within ±15%
 - output `label`: the class at a 0.5 cut, which nothing uses
 
-**`models/feature_spec.json`**: the dict from `fit_feature_spec`, fitted on the training split.
+**`models/feature_spec.json`**: the dict from `fit_feature_spec`, fitted on the training split. Its keys:
 
 | Key | Content |
 |---|---|
