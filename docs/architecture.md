@@ -44,7 +44,7 @@ All shared code lives in `src/pathtrack/`, installed as an editable package by `
 | `extract.py` | `make extract`: dry run, byte cap, per-day pull | runs in CI or in the devcontainer |
 | `checksums.py` | `make data`: writes and verifies `data/SHA256SUMS`. Standard library only, so it runs without the `train` group | reads Parquet contents |
 
-### Public functions (plan line 5)
+### Public functions
 
 Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. A **`Snapshots`** is one test's server measurements as a `dict[str, np.ndarray]` with the keys in `features.SNAPSHOT_FIELDS` (`t_s`, `bytes_acked`, `rtt_ms`, `rttvar_ms`, `min_rtt_ms`, `cwnd`, `total_retrans`, `bytes_retrans`, `ca_state`, `rwnd_limited_s`, `sndbuf_limited_s`, `busy_s`, `delivery_rate_mbps`, `bbr_bw_mbps`, `bbr_min_rtt_ms`), sorted by `t_s`.
 
@@ -144,7 +144,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | Key | Content |
 |---|---|
 | `model_version` | `<UTC training date>-xgb-<hash>`: the first 6 characters of the SHA-256 of `models/model.onnx`. A test recomputes it from the committed file |
-| `expected_error` | keyed by T (`"1"`, `"2"`, `"3"`): `{"median_rel", "source"}`, the served model's validation MdRE. `predict.py` picks the entry for the request's T (plan line 10) |
+| `expected_error` | keyed by T (`"1"`, `"2"`, `"3"`): `{"median_rel", "source"}`, the served model's validation MdRE. `predict.py` picks the entry for the request's T |
 | `model` | name, hyperparameters, `n_trees` kept by early stopping, `n_train_rows` |
 | `other_models` | `ridge`, `mlp`, `gru`: their settings, and the networks' best epoch |
 | `trained_on` | platform, Python and XGBoost versions of the last run, for the served model |
@@ -198,8 +198,8 @@ flowchart LR
 
 One container image serves every target.
 
-- **AWS Lambda (Must):** the image with the Lambda Web Adapter, in `us-east-1`, behind a Function URL (auth `NONE`, reserved concurrency 5). Terraform and the deploy steps are in [`terraform/`](../terraform/README.md). `make ecr-push` builds the image for the Lambda's architecture (`LAMBDA_ARCH`, default `arm64`) and pushes it. **CloudFront + ACM (Should)** serves it at `pathtrack.jennasrunbooks.com`: the Function URL is the origin, all HTTP methods are allowed, and only `/` is cached, for 5 minutes. CloudFront sends the Function URL's own domain as `Host`, not the viewer's. Live since Dec 24, 2026.
-- **Kubernetes on kind (Should):** not built yet (plan line 13).
+- **AWS Lambda:** the image with the Lambda Web Adapter, in `us-east-1`, behind a Function URL (auth `NONE`, reserved concurrency 5). Terraform and the deploy steps are in [`terraform/`](../terraform/README.md). `make ecr-push` builds the image for the Lambda's architecture (`LAMBDA_ARCH`, default `arm64`) and pushes it. **CloudFront + ACM** serves it at `pathtrack.jennasrunbooks.com`: the Function URL is the origin, all HTTP methods are allowed, and only `/` is cached, for 5 minutes. CloudFront sends the Function URL's own domain as `Host`, not the viewer's. Live since Dec 24, 2026.
+- **Kubernetes on kind:** not built yet (plan line 13).
 - **Local Docker:** `make docker-build docker-run`, then http://localhost:8080. `make docker-check` prints the image's size and packages.
 
 **The image** (`Dockerfile`): a builder stage installs the runtime dependency group with uv; the final stage gets that environment, `predict.py`, `models/`, `web/` and `examples/`. Base images are pinned by digest. It runs `python predict.py` as user 10001 on `$PORT`. The Lambda Web Adapter sits in `/opt/extensions/`, where only Lambda starts it; it waits for `/healthz` before forwarding requests. `make docker-build` passes `--provenance=false`, because Lambda rejects images with BuildKit's default attestations.
