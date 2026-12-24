@@ -51,6 +51,7 @@
   .set span { display: block; color: var(--muted); font-size: .875rem; font-weight: 400; }
   .served { background: var(--tint); }
   .served th, .served td { font-weight: 600; }
+  .policies thead th { white-space: normal; vertical-align: bottom; }
   .context th, .context td { color: var(--muted); font-size: .875rem; }
 
   .examples { margin: 0; padding: 0; list-style: none; }
@@ -66,7 +67,7 @@
   button:disabled { cursor: wait; opacity: .6; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   output { display: block; }
-  output p { margin: .75rem 0 .5rem; }
+  .examples output p { margin: .75rem 0 .5rem; }
   pre { margin: 0; padding: .75rem; overflow-x: auto; background: var(--tint); }
 </style>
 </head>
@@ -89,12 +90,27 @@
     <p>Each error is the median relative error: half of the tests were predicted
     more closely than this, half less closely. Lower is better.</p>
     <div id="table" aria-live="polite"><p class="note">Loading results…</p></div>
-    <noscript><p>The table needs JavaScript. The same numbers are in
+    <noscript><p>The results need JavaScript. The same numbers are in
     <a href="results.json">results.json</a>.</p></noscript>
     <p class="note">Compare models within one set, not between sets: some sets are
     easier for every model, the baselines included. Tests are left out at a given
     time if they had already ended or had fewer than two measurements. Data already
     sent is counted at the last measurement up to that time, so it's slightly low.</p>
+    <p id="slow"></p>
+  </section>
+
+  <section aria-labelledby="stopping">
+    <h2 id="stopping">Stopping early</h2>
+    <p>With each prediction, PathTrack also gives advice. <strong>Stop</strong> means
+    the prediction is likely enough to be within 15% of the final speed to end the
+    test now; <strong>continue</strong> means keep measuring and ask again at the next
+    second, or after 3 seconds, let the test finish.</p>
+    <div id="policies" aria-live="polite"></div>
+    <p class="note">Data saved is the total over all tests, not a typical test’s
+    saving, so fast tests count most. It’s estimated for a stop at exactly 1, 2 or
+    3 seconds. The last column counts only the tests that were stopped.
+    The “always stop” rows are below 100% because tests with no prediction at that
+    time run to the end.</p>
   </section>
 
   <section aria-labelledby="examples">
@@ -196,6 +212,42 @@ function resultsTable(results) {
   return table;
 }
 
+// The served model against the speed-so-far baseline on the slowest test-week tests.
+function slowTests(results) {
+  const { served, baseline_a: baseline } =
+    results.test_breakdowns.by_throughput_mbps;
+  const slow = (rows) => rows.filter((r) => r.group === "<10");
+  const errors = slow(served).map((r) => {
+    const b = slow(baseline).find((other) => other.T === r.T);
+    return `${percent(r.mdre, 1)} against ${percent(b.mdre, 1)} at ${r.T} s`;
+  });
+  return [
+    el("strong", {}, "Weak spot: slow connections."),
+    " In the test week, on tests with a final speed under 10 Mbps, the served model " +
+      `has a higher error than the speed-so-far baseline: ${errors.join(", ")}.`,
+  ];
+}
+
+function policiesTable(results) {
+  const policies = results.early_stop.sets.test;
+  const rows = [
+    ["head_0.49", "served", "PathTrack’s advice"],
+    ...["fixed_1s", "fixed_2s", "fixed_3s"].map((key) =>
+      [key, "", `Always stop at ${policies[key].T} s`]),
+  ];
+  return el("table", { className: "policies" },
+    el("caption", {}, `Ways to stop, on the ${count(policies["head_0.49"].n)} ` +
+      "tests of the test week"),
+    el("thead", {}, el("tr", {},
+      ...["When to stop", "Tests stopped", "Data saved", "Stops over 15% off"]
+        .map((text) => el("th", { scope: "col" }, text)))),
+    el("tbody", {}, ...rows.map(([key, className, label]) => {
+      const p = policies[key];
+      return row(label, className,
+        [p.stopped, p.bytes_saved_at_t, p.over_15].map((x) => percent(x, 1)));
+    })));
+}
+
 async function getJson(url, options) {
   const response = await fetch(url, options);
   if (!response.ok) throw new Error(`the server answered ${response.status}`);
@@ -207,6 +259,8 @@ async function showResults() {
   try {
     const results = await getJson("results.json");
     target.replaceChildren(resultsTable(results));
+    document.getElementById("slow").replaceChildren(...slowTests(results));
+    document.getElementById("policies").replaceChildren(policiesTable(results));
     document.getElementById("version").textContent =
       `Model version ${results.model_version}`;
   } catch (error) {

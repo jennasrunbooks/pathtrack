@@ -95,8 +95,8 @@ def test_index_loads_nothing_external_and_hardcodes_no_result() -> None:
     assert not re.search(r"<script[^>]+src=|@import|url\(", page)
     assert re.findall(r'<link[^>]+href="([^"]*)"', page) == ["data:,"]
     # Results are shown as percentages, so none may appear in the page itself.
-    # CSS uses only 100%, which isn't a result.
-    assert set(re.findall(r"\d[\d.]*%", page)) <= {"100%"}
+    # 100% is CSS, and 15% is the early-stop tolerance; neither is a result.
+    assert set(re.findall(r"\d[\d.]*%", page)) <= {"100%", "15%"}
     assert str(RESULTS["asn_holdout"]["largest_asn"]) not in page
     assert RESULTS["model"]["name"] not in page
 
@@ -124,6 +124,24 @@ def test_results_json_has_what_the_page_shows() -> None:
         sent = RESULTS["bytes_sent"][name]
         assert [row["T"] for row in sent] == [1.0, 2.0, 3.0]
         assert all("median_share" in row for row in sent)
+
+    policies = RESULTS["early_stop"]["sets"]["test"]
+    assert policies["head_0.49"]["threshold"] == predict.STOP_THRESHOLD
+    for name, T in (("fixed_1s", 1.0), ("fixed_2s", 2.0), ("fixed_3s", 3.0)):
+        assert policies[name]["T"] == T
+    for name in ("head_0.49", "fixed_1s", "fixed_2s", "fixed_3s"):
+        assert {"n", "stopped", "bytes_saved_at_t", "over_15"} <= set(policies[name])
+
+
+def test_served_model_is_worse_than_baseline_a_on_slow_tests() -> None:
+    """The page says so in words; if a retrain changes it, change the text."""
+    by_speed = RESULTS["test_breakdowns"]["by_throughput_mbps"]
+    served, baseline = (
+        {row["T"]: row["mdre"] for row in by_speed[model] if row["group"] == "<10"}
+        for model in ("served", "baseline_a")
+    )
+    assert list(served) == list(baseline) == [1.0, 2.0, 3.0]
+    assert all(served[T] > baseline[T] for T in served)
 
 
 def test_predict_happy_path(client: TestClient) -> None:
