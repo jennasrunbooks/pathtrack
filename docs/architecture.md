@@ -162,7 +162,7 @@ One FastAPI app (`predict.py`) runs the regressor and the early-stop classifier 
 
 One container image serves all three targets.
 
-- **AWS Lambda (Must):** the image with the Lambda Web Adapter, in `us-east-1`, behind a Function URL (auth `NONE`, reserved concurrency 5). Terraform and the deploy steps are in [`terraform/`](../terraform/README.md). `make ecr-push` builds the image for the Lambda's architecture (`LAMBDA_ARCH`, default `arm64`) and pushes it. **CloudFront + ACM (Should)** serves it at `pathtrack.jennasrunbooks.com`. _TBD (plan line 12)._
+- **AWS Lambda (Must):** the image with the Lambda Web Adapter, in `us-east-1`, behind a Function URL (auth `NONE`, reserved concurrency 5). Terraform and the deploy steps are in [`terraform/`](../terraform/README.md). `make ecr-push` builds the image for the Lambda's architecture (`LAMBDA_ARCH`, default `arm64`) and pushes it. **CloudFront + ACM (Should)** serves it at `pathtrack.jennasrunbooks.com`: the Function URL is the origin, all HTTP methods are allowed, and only `/` is cached, for 5 minutes. CloudFront sends the Function URL's own domain as `Host`, not the viewer's. _Not applied yet (plan line 12)._
 - **kind + HPA (Should):** the Helm chart `helm/charts/pathtrack`, with metrics-server and kube-prometheus-stack, installed by `make deploy-kind`. _TBD (plan line 13)._
 - **Local Docker:** `make docker-build docker-run`, then http://localhost:8080. `make docker-check` prints the image's size and packages.
 

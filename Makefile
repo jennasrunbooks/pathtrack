@@ -31,7 +31,8 @@ DEFAULT_AWS_REGION  := us-east-1
 # AWS_PROFILE, AWS_REGION and NAME_SUFFIX left over in the shell are ignored, so
 # they can't point Terraform at another account. OPTIONAL_SETTINGS can also be set
 # on the command line, which wins over .env.
-OPTIONAL_SETTINGS := IMAGE_TAG LAMBDA_ARCH RESERVED_CONCURRENCY
+OPTIONAL_SETTINGS := IMAGE_TAG LAMBDA_ARCH RESERVED_CONCURRENCY CUSTOM_DOMAIN \
+	CERTIFICATE_ISSUED
 define load_env
 set -euo pipefail; \
 if [ ! -f .env ]; then \
@@ -167,10 +168,17 @@ tf-plan: ## Save a Terraform plan; IMAGE_TAG=<tag> includes the Lambda (host onl
 	if [ -n "$${RESERVED_CONCURRENCY:-}" ]; then \
 		export TF_VAR_reserved_concurrency="$$RESERVED_CONCURRENCY"; \
 	fi; \
+	if [ -n "$${CUSTOM_DOMAIN:-}" ]; then \
+		export TF_VAR_custom_domain="$$CUSTOM_DOMAIN"; \
+	fi; \
+	if [ -n "$${CERTIFICATE_ISSUED:-}" ]; then \
+		export TF_VAR_certificate_issued="$$CERTIFICATE_ISSUED"; \
+	fi; \
 	terraform -chdir=$(TF_DIR) plan -out=tfplan; \
 	if [ -z "$${IMAGE_TAG:-}" ]; then \
 		echo "tf-plan: no IMAGE_TAG, so this plan has no Lambda." \
-			"If one is deployed, applying this plan DESTROYS it."; \
+			"If one is deployed, applying this plan DESTROYS it," \
+			"and the CloudFront distribution with it."; \
 	fi
 
 # `terraform apply <plan file>` doesn't ask for confirmation, so this does.
