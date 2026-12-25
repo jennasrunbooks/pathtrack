@@ -1,0 +1,126 @@
+# PROPOSED: move to .github/workflows/publish-image.yaml
+#
+# Publishes the service image to ECR when a merge to main changes it. It doesn't
+# deploy: the maintainer does, with `make tf-plan tf-apply IMAGE_TAG=<tag>`.
+#
+# - Separate from ci.yaml, so it can't affect the required `ci-ok` check.
+# - No stored AWS keys: GitHub's OIDC token is exchanged for credentials that
+#   last 30 minutes, for a role that only main can assume and that can only push
+#   to this one repository (terraform/ci.tf).
+# - Needs two repository secrets, AWS_ECR_ROLE_ARN and ECR_REPOSITORY
+#   (terraform/README.md, "Publish from CI").
+# - The tag is <12-character commit>-<architecture>, the same as `make ecr-push`.
+#   An existing tag is never overwritten; ECR refuses it too (immutable tags).
+
+name: publish-image
+
+on:
+  push:
+    branches: [main]
+    # Same paths as the `docker` job in ci.yaml.
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - src/**
+      - predict.py
+      - pyproject.toml
+      - uv.lock
+      - models/**
+      - web/**
+      - examples/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+# One at a time, and never cancel a push halfway.
+concurrency:
+  group: publish-image
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  # The Lambda's architecture (LAMBDA_ARCH): arm64 or x86_64. For x86_64, also
+  # change runs-on to ubuntu-24.04, so that the build stays native.
+  ARCH: arm64
+
+jobs:
+  publish:
+    name: publish
+    # A manual run can pick any branch. AWS would refuse the others; skip them here.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ECR_ROLE_ARN }}
+          role-duration-seconds: 1800
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      # A missing image is reported in `failures` with exit code 0. Any other
+      # failure (no access, wrong repository) stops the job.
+      - name: Look for the tag in ECR
+        id: tag
+        env:
+          ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ECR_REPOSITORY" ]]; then
+            echo "::error title=publish-image::The ECR_REPOSITORY secret is missing (terraform/README.md)"
+            exit 1
+          fi
+
+          tag="${GITHUB_SHA::12}-$ARCH"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          result="$(aws ecr batch-get-image \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=$tag" \
+            --query '[length(images), failures[0].failureCode]' --output json)"
+          case "$(jq -r '"\(.[0]) \(.[1])"' <<<"$result")" in
+            "1 null")
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "\`$tag\` is already in ECR; nothing pushed." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            "0 ImageNotFound")
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error title=publish-image::Unexpected answer from ECR for $tag"
+              exit 1
+              ;;
+          esac
+
+      # The make target passes --provenance=false: Lambda rejects BuildKit's
+      # default attestations.
+      - name: Build the image
+        if: steps.tag.outputs.exists == 'false'
+        run: make docker-build LAMBDA_ARCH="$ARCH" IMAGE=pathtrack
+
+      - name: Log in to ECR
+        id: ecr
+        if: steps.tag.outputs.exists == 'false'
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - name: Push the image
+        if: steps.tag.outputs.exists == 'false'
+        env:
+          IMAGE_URI: ${{ steps.ecr.outputs.registry }}/${{ secrets.ECR_REPOSITORY }}:${{ steps.tag.outputs.tag }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker tag pathtrack "$IMAGE_URI"
+          docker push "$IMAGE_URI"
+          {
+            echo "Pushed \`$TAG\`. To deploy it, on the host:"
+            echo
+            echo "    make tf-plan tf-apply IMAGE_TAG=$TAG LAMBDA_ARCH=$ARCH"
+          } >> "$GITHUB_STEP_SUMMARY"

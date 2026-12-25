@@ -39,7 +39,7 @@ DEFAULT_AWS_REGION  := us-east-1
 # they can't point Terraform at another account. OPTIONAL_SETTINGS can also be set
 # on the command line, which wins over .env.
 OPTIONAL_SETTINGS := IMAGE_TAG LAMBDA_ARCH RESERVED_CONCURRENCY CUSTOM_DOMAIN \
-	CERTIFICATE_ISSUED
+	CERTIFICATE_ISSUED CI_PUBLISH GITHUB_OWNER_ID GITHUB_REPO_ID
 define load_env
 set -euo pipefail; \
 if [ ! -f .env ]; then \
@@ -180,6 +180,15 @@ tf-plan: ## Save a Terraform plan; IMAGE_TAG=<tag> includes the Lambda (host onl
 	fi; \
 	if [ -n "$${CERTIFICATE_ISSUED:-}" ]; then \
 		export TF_VAR_certificate_issued="$$CERTIFICATE_ISSUED"; \
+	fi; \
+	if [ -n "$${CI_PUBLISH:-}" ]; then \
+		export TF_VAR_ci_publish="$$CI_PUBLISH"; \
+	fi; \
+	if [ -n "$${GITHUB_OWNER_ID:-}" ]; then \
+		export TF_VAR_github_owner_id="$$GITHUB_OWNER_ID"; \
+	fi; \
+	if [ -n "$${GITHUB_REPO_ID:-}" ]; then \
+		export TF_VAR_github_repo_id="$$GITHUB_REPO_ID"; \
 	fi; \
 	terraform -chdir=$(TF_DIR) plan -out=tfplan; \
 	if [ -z "$${IMAGE_TAG:-}" ]; then \

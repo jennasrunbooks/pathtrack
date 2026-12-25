@@ -23,3 +23,14 @@ output "cloudfront_domain" {
   description = "Where the custom domain's CNAME points (*.cloudfront.net); null until the distribution exists."
   value       = one(aws_cloudfront_distribution.site[*].domain_name)
 }
+
+output "ci_publish_role_arn" {
+  description = "Role that CI assumes, for the AWS_ECR_ROLE_ARN secret; null unless ci_publish is true. Sensitive because it contains the account ID."
+  value       = one(aws_iam_role.ci_publish[*].arn)
+  sensitive   = true
+}
+
+output "ci_publish_repository" {
+  description = "ECR repository name, for the ECR_REPOSITORY secret; null unless ci_publish is true."
+  value       = var.ci_publish ? aws_ecr_repository.api.name : null
+}
