@@ -162,7 +162,7 @@ Points are the rubric maximums.
   - README "Deploy", with the commands; every step is in [terraform/README.md](terraform/README.md)
   - live URL: https://pathtrack.jennasrunbooks.com (CloudFront in front of the Lambda Function URL)
   - a [screenshot](docs/images/lambda-predict.png) of the live API answering a request
-  - **also on Kubernetes,** on a local kind cluster rather than in the cloud: a [Helm chart](helm/charts/pathtrack) with a HorizontalPodAutoscaler, Prometheus and Grafana, and a [load test](loadtest/job.yaml); README "Kubernetes"
+  - **also on Kubernetes,** on a local kind cluster rather than in the cloud: a [Helm chart](helm/charts/pathtrack) with a HorizontalPodAutoscaler, Prometheus and Grafana, and a [load test](loadtest/loadtest.js); README "Kubernetes". Under load it [scaled from 1 to 5 pods](docs/images/hpa-scale-out.png); see also the [Grafana dashboard](docs/images/grafana-pathtrack.png) and the [k6 output](docs/images/loadtest-output.txt)
 - **Verify:** run the one-command demo at the top of this file. The fallbacks are listed there too. Running the Kubernetes setup is optional; the steps are in [helm/README.md](helm/README.md).
 
 ## Numbers, measured not guessed
@@ -178,6 +178,7 @@ Errors are median relative errors at T = 1 / 2 / 3 s, from `web/results.json`.
 | Stopping when the API says `stop`, test week | `uv run python train.py` | saves 76.5% of bytes; 33.9% of stopped tests are off by more than 15% |
 | Tests | `uv run pytest` | 205 passed |
 | Lambda cold start / warm latency | `curl -w '%{time_total}'` | 2.5 s / 0.17 s ([measured once each](docs/decisions.md#2026-12-24-the-api-is-live-plan-line-12)) |
+| Kubernetes load test, 120 requests/s for 5 min | [k6 output](docs/images/loadtest-output.txt) | 1 → 5 pods; 0 of 32,496 requests failed, 3,504 skipped at k6's cap; p95 365 ms |
 
 The unseen networks are easier for the baseline too, so compare the two within the same set.
 
