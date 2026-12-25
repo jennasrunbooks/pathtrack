@@ -247,11 +247,11 @@ make down                  # deletes the cluster
 
 This ran on a local kind cluster on one Mac, so it shows autoscaling, not production capacity.
 
-**The first run found a bug.** ONNX Runtime's idle threads kept 5 pods near 390% CPU, with a p95 latency of 365 ms. Setting one thread per model fixed it.
-
 ![Terminal output of kubectl get hpa -w: replicas rise as CPU passes the 60% target](docs/images/hpa-scale-out.png)
 
 ![Grafana during the load test: requests per second, inference latency, predicted throughput and pod count](docs/images/grafana-pathtrack.png)
+
+**An earlier run found a bug:** ONNX Runtime's idle threads kept 5 pods near 390% CPU, with a p95 latency of 365 ms. Setting one thread per model fixed it.
 
 **Code:** the [Helm chart](helm/charts/pathtrack) and the [load test](loadtest/job.yaml). [helm/README.md](helm/README.md) has the full steps, including how to watch the scaling and open the Grafana dashboard.
 
