@@ -1,14 +1,35 @@
 # Architecture
 
-How data becomes a served prediction. The spec's diagrams are in [product-spec.md §7](../product-spec.md#7-architecture-and-repo-layout).
-
-> **Status:** skeleton. Plan line 14 fills it in; the sections below say which plan line delivers each part.
+How data becomes a served prediction, as built. The plan is in [product-spec.md](../product-spec.md).
 
 ## Pipeline
 
-Committed Parquet (`data/`) → `notebook.ipynb` (EDA, model comparison) and `train.py` (final model) → `models/model.onnx` + `models/stop.onnx` + `models/feature_spec.json` + `web/results.json` → `predict.py`. Only `make extract` touches BigQuery, and only the maintainer runs it.
+```mermaid
+flowchart LR
+    BQ[("BigQuery<br/>measurement-lab.ndt.ndt7<br/>CC0")] -.->|"make extract<br/>maintainer only"| R["data/raw/<br/>per-day JSON<br/>(gitignored)"]
+    R -.-> P["data/*.parquet<br/>+ SHA256SUMS<br/>(committed)"]
+    P --> N["notebook.ipynb<br/>EDA, tuning, model choice"]
+    P --> T["train.py"]
+    N -->|"chosen settings,<br/>copied by hand"| T
+    T --> M["models/<br/>model.onnx, stop.onnx,<br/>feature_spec.json"]
+    T --> W["web/results.json"]
+    M --> API["predict.py<br/>FastAPI + ONNX Runtime"]
+    W --> API
+    API --> IMG["one container image"]
+    IMG --> L["AWS Lambda (us-east-1)<br/>Function URL"]
+    CF["CloudFront<br/>pathtrack.jennasrunbooks.com"] --> L
+```
 
-_TBD (plan line 14): diagram and the order of a full rebuild._
+Only the maintainer runs the dashed steps, which need M-Lab access. Everyone else starts at the committed Parquet.
+
+**A full rebuild, in order:**
+
+1. `make extract` (maintainer only) rebuilds `data/` from BigQuery. Skip it to use the committed data.
+2. `make data` checks `data/` against `SHA256SUMS`.
+3. `notebook.ipynb` compares the models and picks the settings. `train.py` has the chosen settings written in, so it doesn't need the notebook to have run.
+4. `make train` writes `models/` and `web/results.json`. If the data or features changed, `make train-all` also retrains the models that aren't served.
+5. `make test` checks that the artifacts agree with each other and with the data.
+6. The maintainer builds the image and deploys it: [`terraform/README.md`](../terraform/README.md).
 
 ## Module boundaries
 
@@ -23,7 +44,7 @@ All shared code lives in `src/pathtrack/`, installed as an editable package by `
 | `extract.py` | `make extract`: dry run, byte cap, per-day pull | runs in CI or in the devcontainer |
 | `checksums.py` | `make data`: writes and verifies `data/SHA256SUMS`. Standard library only, so it runs without the `train` group | reads Parquet contents |
 
-### Public functions (plan line 5)
+### Public functions
 
 Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. A **`Snapshots`** is one test's server measurements as a `dict[str, np.ndarray]` with the keys in `features.SNAPSHOT_FIELDS` (`t_s`, `bytes_acked`, `rtt_ms`, `rttvar_ms`, `min_rtt_ms`, `cwnd`, `total_retrans`, `bytes_retrans`, `ca_state`, `rwnd_limited_s`, `sndbuf_limited_s`, `busy_s`, `delivery_rate_mbps`, `bbr_bw_mbps`, `bbr_min_rtt_ms`), sorted by `t_s`.
 
@@ -108,7 +129,7 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 - output `probabilities`: float32 `(batch, 2)`; column 1 is the probability that the served model's error at T is within ±15%
 - output `label`: the class at a 0.5 cut, which nothing uses
 
-**`models/feature_spec.json`**: the dict from `fit_feature_spec`, fitted on the training split.
+**`models/feature_spec.json`**: the dict from `fit_feature_spec`, fitted on the training split. Its keys:
 
 | Key | Content |
 |---|---|
@@ -118,12 +139,12 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 | `countries` | top 30 country codes by training tests |
 | `n_train_rows`, `n_train_tests` | training rows (one per test and T) and distinct tests |
 
-**`web/results.json`**: errors are fractions (0.21 = 21%).
+**`web/results.json`**: every score `train.py` measured. Errors are stored as fractions (0.21 = 21%). Its keys:
 
 | Key | Content |
 |---|---|
 | `model_version` | `<UTC training date>-xgb-<hash>`: the first 6 characters of the SHA-256 of `models/model.onnx`. A test recomputes it from the committed file |
-| `expected_error` | keyed by T (`"1"`, `"2"`, `"3"`): `{"median_rel", "source"}`, the served model's validation MdRE. `predict.py` picks the entry for the request's T (plan line 10) |
+| `expected_error` | keyed by T (`"1"`, `"2"`, `"3"`): `{"median_rel", "source"}`, the served model's validation MdRE. `predict.py` picks the entry for the request's T |
 | `model` | name, hyperparameters, `n_trees` kept by early stopping, `n_train_rows` |
 | `other_models` | `ridge`, `mlp`, `gru`: their settings, and the networks' best epoch |
 | `trained_on` | platform, Python and XGBoost versions of the last run, for the served model |
@@ -140,6 +161,19 @@ Units are the canonical ones from `data.py`: seconds, ms, Mbps, bytes, packets. 
 One FastAPI app (`predict.py`) runs the regressor and the early-stop classifier in ONNX Runtime. It loads both sessions once at startup, and a missing file stops startup. It listens on `$PORT` (default 8080). Endpoints: `POST /predict`, `POST /predict/example/{name}`, `GET /`, `/results.json`, `/healthz`, `/metrics`, `/docs`.
 
 **Results page:** `GET /` serves `web/index.html`, one static file with no build step and no external scripts. In the browser it reads `GET /results.json` (the file `train.py` wrote) for every number it shows, and its example buttons call `POST /predict/example/{name}`.
+
+```mermaid
+flowchart LR
+    C["Client<br/>(reviewer, curl, /docs)"] -->|"POST /predict<br/>ndt7 measurements so far"| D["data.py<br/>convert units"]
+    D --> F["features.py<br/>cut at T, encode"]
+    F --> O["model.onnx<br/>predicted Mbps"]
+    F --> S["stop.onnx<br/>chance it's within ±15%"]
+    O --> R["predict.py<br/>response"]
+    S --> R
+    R -->|"predicted Mbps, expected error,<br/>stop or continue"| C
+```
+
+`data.py` and `features.py` are the same code training uses.
 
 **Request** (`POST /predict`): `{"measurements": [...], "country": "US"}`.
 
@@ -162,14 +196,24 @@ One FastAPI app (`predict.py`) runs the regressor and the early-stop classifier 
 
 ## Deployment
 
-One container image serves all three targets.
+One container image serves every target.
 
-- **AWS Lambda (Must):** the image with the Lambda Web Adapter, in `us-east-1`, behind a Function URL (auth `NONE`, reserved concurrency 5). Terraform and the deploy steps are in [`terraform/`](../terraform/README.md). `make ecr-push` builds the image for the Lambda's architecture (`LAMBDA_ARCH`, default `arm64`) and pushes it. **CloudFront + ACM (Should)** serves it at `pathtrack.jennasrunbooks.com`: the Function URL is the origin, all HTTP methods are allowed, and only `/` is cached, for 5 minutes. CloudFront sends the Function URL's own domain as `Host`, not the viewer's. _Not applied yet (plan line 12)._
-- **kind + HPA (Should):** the Helm chart `helm/charts/pathtrack`, with metrics-server and kube-prometheus-stack, installed by `make deploy-kind`. _TBD (plan line 13)._
+- **AWS Lambda:** the image with the Lambda Web Adapter, in `us-east-1`, behind a Function URL (auth `NONE`, reserved concurrency 5). Terraform and the deploy steps are in [`terraform/`](../terraform/README.md). `make ecr-push` builds the image for the Lambda's architecture (`LAMBDA_ARCH`, default `arm64`) and pushes it. **CloudFront + ACM** serves it at `pathtrack.jennasrunbooks.com`: the Function URL is the origin, all HTTP methods are allowed, and only `/` is cached, for 5 minutes. CloudFront sends the Function URL's own domain as `Host`, not the viewer's. Live since Dec 24, 2026.
+- **Kubernetes on kind:** not built yet (plan line 13).
 - **Local Docker:** `make docker-build docker-run`, then http://localhost:8080. `make docker-check` prints the image's size and packages.
 
 **The image** (`Dockerfile`): a builder stage installs the runtime dependency group with uv; the final stage gets that environment, `predict.py`, `models/`, `web/` and `examples/`. Base images are pinned by digest. It runs `python predict.py` as user 10001 on `$PORT`. The Lambda Web Adapter sits in `/opt/extensions/`, where only Lambda starts it; it waits for `/healthz` before forwarding requests. `make docker-build` passes `--provenance=false`, because Lambda rejects images with BuildKit's default attestations.
 
 ## CI
 
-Path-aware GitHub Actions jobs (lint, test, docker, terraform, helm), gated by a single required `ci-ok` check. _TBD (plan line 3, issue #2): job list and triggers._
+[`ci.yaml`](../.github/workflows/ci.yaml) runs on every pull request and on pushes to `main`. On a pull request, its `changes` job looks at the changed files and starts only the jobs they affect:
+
+| Job | Runs | Started by changes to |
+|---|---|---|
+| `lint` | lockfile check, `make lint`, `make typecheck` | Python files, notebooks, dependencies |
+| `test` | `make test` | `src/`, `tests/`, `train.py`, `predict.py`, `data/`, `models/`, `examples/`, dependencies |
+| `docker` | builds the image, never pushes it | `Dockerfile`, `.dockerignore`, `src/`, `predict.py`, `models/`, `web/`, `examples/`, dependencies |
+| `terraform` | `make tf-check` (no credentials, no plan) | `terraform/` |
+| `helm` | `make helm-lint` | `helm/` (not in the repo yet) |
+
+Every job runs on pushes to `main`, with the `full-ci` label, and when CI itself, the `Makefile` or `.python-version` changes. **`ci-ok`** is the one required check: it fails if any job failed or was cancelled, or if the PR has the `do-not-merge` label.
