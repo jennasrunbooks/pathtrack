@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "pathtrack.labels" . | nindent 4 }}
+spec:
+  # No `replicas`: the HPA owns the count, and setting it here would reset it on
+  # every upgrade.
+  selector:
+    matchLabels:
+      {{- include "pathtrack.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pathtrack.labels" . | nindent 8 }}
+    spec:
+      # The app never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      # Otherwise Kubernetes adds PATHTRACK_* variables for the Service `pathtrack`,
+      # and the app uses that prefix for its own settings.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001 # the Dockerfile's USER
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: PORT
+              value: {{ .Values.containerPort | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          # Slower to act than readiness: a pod that's busy under load should stop
+          # getting traffic, not restart.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      # As on Lambda, only /tmp is writable.
+      volumes:
+        - name: tmp
+          emptyDir: {}

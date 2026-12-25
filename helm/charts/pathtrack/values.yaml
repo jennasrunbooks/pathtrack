@@ -1,0 +1,29 @@
+image:
+  repository: pathtrack
+  # Empty means the chart's appVersion. `make deploy-kind` sets it to the ID of the
+  # image it just built, so a changed image always rolls out. Never use `latest`.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# The app listens on $PORT, which the Deployment sets to this.
+containerPort: 8080
+
+service:
+  type: ClusterIP
+  port: 80
+
+# Measured in the devcontainer: about 147 MB of memory after 2,000 predictions.
+# 512Mi is also the Lambda's size. The HPA's target is a share of the CPU request,
+# not of the limit.
+resources:
+  requests:
+    cpu: 250m
+    memory: 192Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+autoscaling:
+  minReplicas: 1
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 60

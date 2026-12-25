@@ -8,6 +8,13 @@ SHELL := /bin/bash
 TF_DIR     := terraform
 CHART_DIR  := helm/charts/pathtrack
 
+# The kind cluster, and the chart versions `make deploy-kind` installs. Every helm
+# call names this cluster's context, so it can't reach another cluster.
+KIND_CLUSTER                  := pathtrack
+KUBE_CONTEXT                  := kind-$(KIND_CLUSTER)
+METRICS_SERVER_VERSION        := 3.14.0
+KUBE_PROMETHEUS_STACK_VERSION := 96.9.5
+
 # Extract window (product-spec.md §3.6) and per-day guards. MAX_GB and PER_DAY
 # can be overridden on the command line, e.g. `MAX_GB=80`.
 EXTRACT_START := 2026-10-26
@@ -221,16 +228,41 @@ ecr-push: ## Build the image for the Lambda and push it to ECR (host only)
 	docker push "$$repo:$$IMAGE_TAG"; \
 	echo "Next: make tf-plan tf-apply IMAGE_TAG=$$IMAGE_TAG LAMBDA_ARCH=$$arch"
 
-# --- Kubernetes on kind (stubs; maintainer only, on the host) ----------------
+# --- Kubernetes on kind (maintainer only, on the host; steps in helm/README.md) ---
 
-kind-up: ## Create the kind cluster
-	@$(call not_yet,13)
+kind-up: ## Create the kind cluster, if it isn't there (host only)
+	@set -euo pipefail; \
+	if kind get clusters | grep -qx '$(KIND_CLUSTER)'; then \
+		echo "kind-up: cluster $(KIND_CLUSTER) already exists"; \
+	else \
+		kind create cluster --name $(KIND_CLUSTER) --wait 2m; \
+	fi
 
-deploy-kind: ## Install metrics-server, kube-prometheus-stack and the chart
-	@$(call not_yet,13)
+# Tags the image with its own ID: a changed image gets a new tag, so the pods roll,
+# and an unchanged one doesn't. --set-string, because an ID can be all digits.
+deploy-kind: docker-build ## Build the image, then install the three Helm releases (host only)
+	@set -euo pipefail; \
+	id="$$(docker image inspect --format '{{.Id}}' $(IMAGE))"; \
+	id="$${id#sha256:}"; tag="$${id:0:12}"; \
+	docker tag $(IMAGE) "$(IMAGE):$$tag"; \
+	kind load docker-image "$(IMAGE):$$tag" --name $(KIND_CLUSTER); \
+	helm upgrade --install metrics-server metrics-server \
+		--repo https://kubernetes-sigs.github.io/metrics-server/ \
+		--version $(METRICS_SERVER_VERSION) \
+		--kube-context $(KUBE_CONTEXT) --namespace kube-system \
+		--set 'args={--kubelet-insecure-tls}' --wait --timeout 5m; \
+	helm upgrade --install kube-prometheus-stack kube-prometheus-stack \
+		--repo https://prometheus-community.github.io/helm-charts \
+		--version $(KUBE_PROMETHEUS_STACK_VERSION) \
+		--kube-context $(KUBE_CONTEXT) --namespace monitoring --create-namespace \
+		--values helm/values/monitoring.yaml --wait --timeout 10m; \
+	helm upgrade --install pathtrack $(CHART_DIR) \
+		--kube-context $(KUBE_CONTEXT) --namespace pathtrack --create-namespace \
+		--set-string image.repository=$(IMAGE) --set-string image.tag="$$tag" \
+		--wait --timeout 5m
 
 loadtest: ## Load test to show the HPA scaling out
 	@$(call not_yet,13)
 
-down: ## Delete the kind cluster
-	@$(call not_yet,13)
+down: ## Delete the kind cluster and everything in it (host only)
+	kind delete cluster --name $(KIND_CLUSTER)
