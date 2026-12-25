@@ -136,7 +136,7 @@ TurboTest also decides test by test when to stop, and measures its error whereve
 
 ## Setup
 
-You need **[uv](https://docs.astral.sh/uv/getting-started/installation/)**. It installs Python 3.12 if you don't have it, then creates the virtual environment from the locked dependencies.
+You need **[uv](https://docs.astral.sh/uv/getting-started/installation/)**. It installs Python 3.12 if you don't have it, then creates the virtual environment from the locked dependencies. `make` is only a shortcut here: without it, run `uv run python -m pathtrack.checksums data` instead of `make data`.
 
 ```bash
 git clone https://github.com/jennasrunbooks/pathtrack.git

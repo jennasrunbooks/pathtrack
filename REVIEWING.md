@@ -69,6 +69,8 @@ uv run uvicorn predict:app --port 8080   # then open http://localhost:8080/docs
 
 **You don't need to re-run the notebook.** If you want to, a full run takes about 33 minutes: about 29 for section 4 (the neural networks), and about 4 for everything else.
 
+**No `make`?** Run `uv run python -m pathtrack.checksums data` instead of `make data`.
+
 `train.py` updates the date in `model_version`, so `git diff` will show `web/results.json` as changed.
 
 **Calling the API from a second terminal:**

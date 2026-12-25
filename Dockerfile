@@ -49,9 +49,12 @@ COPY examples/ examples/
 
 # The app and the Lambda adapter both read PORT. The adapter waits for the
 # readiness path before it forwards traffic.
+# ORT_DISABLE_TELEMETRY: ONNX Runtime sends telemetry to Microsoft by default. Set
+#   here, not in Python: a first event may be sent before a Python call turns it off.
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PORT=8080 \
+    ORT_DISABLE_TELEMETRY=1 \
     AWS_LWA_READINESS_CHECK_PATH=/healthz
 
 # Non-root, with a numeric ID so Kubernetes can enforce runAsNonRoot. The files
