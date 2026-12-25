@@ -355,7 +355,13 @@ def load_model(path: Path) -> ort.InferenceSession:
             "models/stop.onnx; PATHTRACK_MODEL replaces the first, e.g. "
             "PATHTRACK_MODEL=tests/fixtures/stub_model.onnx"
         )
-    return ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    # By default ONNX Runtime starts a thread per core, and they spin while waiting for
+    # work. Each prediction is one row and takes under 1 ms, so that only burns CPU.
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    return ort.InferenceSession(
+        str(path), sess_options=options, providers=["CPUExecutionProvider"]
+    )
 
 
 def load_feature_spec(path: Path, *sessions: ort.InferenceSession) -> dict[str, Any]:

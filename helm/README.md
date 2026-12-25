@@ -93,7 +93,7 @@ The first command waits until k6 exits, whether the run passed or failed. If it 
 - **`Complete`:** fewer than 1% of requests failed.
 - **`Failed`:** 1% or more failed, or k6 couldn't run. The end of the output file says which.
 
-In the summary, `http_req_duration` has the p95 latency. It has no pass mark, because the first pod is meant to be overloaded. `dropped_iterations` counts requests k6 skipped because 60 were already in flight; expect some until the new pods are ready.
+In the summary, `http_req_duration` has the p95 latency. It has no pass mark, because it depends on how busy the first pod gets before others start. `dropped_iterations`, if it's there, counts requests k6 skipped because 60 were already in flight.
 
 ## If it fails
 

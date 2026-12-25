@@ -239,13 +239,11 @@ make loadtest              # 5 minutes of load, to make the autoscaler add pods
 make down                  # deletes the cluster
 ```
 
-**Under load, it scaled from 1 to 5 pods within about a minute** (Dec 25, 2026, on the maintainer's Mac). The [load test](docs/images/loadtest-output.txt) aimed for 120 requests/s for 5 minutes. None of the 32,496 requests it sent failed, and p95 latency was 365 ms. It skipped another 3,504 because it had reached its cap of 60 requests in flight.
+**The autoscaler adding pods during the load test** ([k6 output](docs/images/loadtest-output.txt)):
 
-![The autoscaler going from 1 to 5 replicas as CPU passes its 60% target](docs/images/hpa-scale-out.png)
+![Terminal output of kubectl get hpa -w: replicas rise as CPU passes the 60% target](docs/images/hpa-scale-out.png)
 
 ![Grafana during the load test: requests per second, inference latency, predicted throughput and pod count](docs/images/grafana-pathtrack.png)
-
-**It stopped at 5 pods because that's the maximum,** not because it reached the target: CPU stayed near 390% of the request, close to each pod's limit of 1 CPU.
 
 **Code:** the [Helm chart](helm/charts/pathtrack) and the [load test](loadtest/job.yaml). [helm/README.md](helm/README.md) has the full steps, including how to watch the scaling and open the Grafana dashboard.
 

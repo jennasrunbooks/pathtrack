@@ -14,9 +14,9 @@ export const options = {
       rate: RATE,
       timeUnit: "1s",
       duration: "5m",
-      // At most 60 requests in flight. While the first pod is alone it can't keep up,
-      // and k6 skips what doesn't fit (`dropped_iterations`). A longer queue could
-      // delay /healthz past the readiness probe's timeout and take that pod out.
+      // At most 60 requests in flight; k6 skips what doesn't fit
+      // (`dropped_iterations`). If the first pod can't keep up alone, a longer queue
+      // could delay /healthz past the readiness probe's timeout and take it out.
       preAllocatedVUs: 60,
       maxVUs: 60,
     },
@@ -26,7 +26,7 @@ export const options = {
   noConnectionReuse: true,
   discardResponseBodies: true,
   // The run fails if 1% or more of requests fail. Latency is reported but has no
-  // threshold: the first pod is meant to be overloaded.
+  // threshold: it depends on how busy the first pod gets before others start.
   thresholds: { http_req_failed: ["rate<0.01"] },
 };
 
