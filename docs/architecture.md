@@ -199,7 +199,7 @@ flowchart LR
 One container image serves every target.
 
 - **AWS Lambda:** the image with the Lambda Web Adapter, in `us-east-1`, behind a Function URL (auth `NONE`, reserved concurrency 5). Terraform and the deploy steps are in [`terraform/`](../terraform/README.md). `make ecr-push` builds the image for the Lambda's architecture (`LAMBDA_ARCH`, default `arm64`) and pushes it. **CloudFront + ACM** serves it at `pathtrack.jennasrunbooks.com`: the Function URL is the origin, all HTTP methods are allowed, and only `/` is cached, for 5 minutes. CloudFront sends the Function URL's own domain as `Host`, not the viewer's. Live since Dec 24, 2026.
-- **Kubernetes on kind:** not built yet (plan line 13).
+- **Kubernetes on kind:** the same image on a local cluster, run by the maintainer. `make deploy-kind` installs three pinned Helm releases: metrics-server, kube-prometheus-stack, and the chart in [`helm/`](../helm/README.md) (Deployment, Service, HPA with 1 to 5 pods at 60% CPU, Grafana dashboard). Prometheus scrapes each pod's `/metrics`. `make loadtest` runs [`loadtest/job.yaml`](../loadtest/job.yaml) inside the cluster to make the HPA add pods.
 - **Local Docker:** `make docker-build docker-run`, then http://localhost:8080. `make docker-check` prints the image's size and packages.
 
 **The image** (`Dockerfile`): a builder stage installs the runtime dependency group with uv; the final stage gets that environment, `predict.py`, `models/`, `web/` and `examples/`. Base images are pinned by digest. It runs `python predict.py` as user 10001 on `$PORT`. The Lambda Web Adapter sits in `/opt/extensions/`, where only Lambda starts it; it waits for `/healthz` before forwarding requests. `make docker-build` passes `--provenance=false`, because Lambda rejects images with BuildKit's default attestations.
@@ -214,6 +214,6 @@ One container image serves every target.
 | `test` | `make test` | `src/`, `tests/`, `train.py`, `predict.py`, `data/`, `models/`, `examples/`, dependencies |
 | `docker` | builds the image, never pushes it | `Dockerfile`, `.dockerignore`, `src/`, `predict.py`, `models/`, `web/`, `examples/`, dependencies |
 | `terraform` | `make tf-check` (no credentials, no plan) | `terraform/` |
-| `helm` | `make helm-lint` | `helm/` (not in the repo yet) |
+| `helm` | `make helm-lint` | `helm/` |
 
 Every job runs on pushes to `main`, with the `full-ci` label, and when CI itself, the `Makefile` or `.python-version` changes. **`ci-ok`** is the one required check: it fails if any job failed or was cancelled, or if the PR has the `do-not-merge` label.

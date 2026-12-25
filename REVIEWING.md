@@ -162,7 +162,8 @@ Points are the rubric maximums.
   - README "Deploy", with the commands; every step is in [terraform/README.md](terraform/README.md)
   - live URL: https://pathtrack.jennasrunbooks.com (CloudFront in front of the Lambda Function URL)
   - a [screenshot](docs/images/lambda-predict.png) of the live API answering a request
-- **Verify:** run the one-command demo at the top of this file. The fallbacks are listed there too.
+  - **also on Kubernetes,** on a local kind cluster rather than in the cloud: a [Helm chart](helm/charts/pathtrack) with a HorizontalPodAutoscaler, Prometheus and Grafana, and a [load test](loadtest/job.yaml); README "Kubernetes"
+- **Verify:** run the one-command demo at the top of this file. The fallbacks are listed there too. Running the Kubernetes setup is optional; the steps are in [helm/README.md](helm/README.md).
 
 ## Numbers, measured not guessed
 

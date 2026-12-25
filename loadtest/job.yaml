@@ -1,0 +1,62 @@
+# Load test: pushes the pods' CPU past the HPA's 60% target, so it adds pods.
+# `make loadtest` starts it on the kind cluster; steps in helm/README.md.
+#
+# It runs inside the cluster and calls the Service. A `kubectl port-forward` would
+# send everything to one pod.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loadtest
+  namespace: pathtrack
+  labels:
+    app.kubernetes.io/name: loadtest
+spec:
+  # One run, never retried: a retry would mix two runs in the results.
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: loadtest
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      # One container per bundled example, so the predicted-Mbps histogram gets
+      # three different values. Each sends at most 40 requests/s (4 workers, 10/s
+      # each) for 5 minutes.
+      #
+      # -disable-keepalive: a Service picks a pod per connection, not per request.
+      # With reused connections, new pods would get no traffic.
+      containers:
+        - name: fast
+          # hey has no official image. This community build has amd64 and arm64,
+          # and the digest fixes its contents.
+          image: ahmadalsajid/hey-docker:alpine3.20-go1.22@sha256:088c58e007aff21ff825e63e4100d97246c56d402977604b0e33cac91e3a240a
+          args: [-z, 5m, -c, "4", -q, "10", -m, POST, -disable-keepalive, "http://pathtrack/predict/example/fast"]
+          resources: &resources
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext: &securityContext
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+        - name: slow
+          image: ahmadalsajid/hey-docker:alpine3.20-go1.22@sha256:088c58e007aff21ff825e63e4100d97246c56d402977604b0e33cac91e3a240a
+          args: [-z, 5m, -c, "4", -q, "10", -m, POST, -disable-keepalive, "http://pathtrack/predict/example/slow"]
+          resources: *resources
+          securityContext: *securityContext
+        - name: lossy
+          image: ahmadalsajid/hey-docker:alpine3.20-go1.22@sha256:088c58e007aff21ff825e63e4100d97246c56d402977604b0e33cac91e3a240a
+          args: [-z, 5m, -c, "4", -q, "10", -m, POST, -disable-keepalive, "http://pathtrack/predict/example/lossy"]
+          resources: *resources
+          securityContext: *securityContext

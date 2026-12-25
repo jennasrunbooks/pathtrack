@@ -229,6 +229,18 @@ make ecr-push                           # builds the image, pushes it and prints
 make tf-plan tf-apply IMAGE_TAG=<tag>   # Lambda function and its public URL
 ```
 
+## Kubernetes
+
+The same image also runs on a local [kind](https://kind.sigs.k8s.io/) cluster, with a HorizontalPodAutoscaler (1 to 5 pods, targeting 60% CPU) and Prometheus and Grafana for monitoring. You need Docker, kind, kubectl and Helm:
+
+```bash
+make kind-up deploy-kind   # cluster, image, metrics-server, monitoring and the API
+make loadtest              # 5 minutes of load, to make the autoscaler add pods
+make down                  # deletes the cluster
+```
+
+**Code:** the [Helm chart](helm/charts/pathtrack) and the [load test](loadtest/job.yaml). [helm/README.md](helm/README.md) has the full steps, including how to watch the scaling and open the Grafana dashboard.
+
 ## Repository layout
 
 ```text
@@ -241,6 +253,8 @@ models/          model.onnx (prediction), stop.onnx (stop decision), feature spe
 examples/        bundled ndt7 measurements for /predict/example
 web/             results page served at /, and results.json
 terraform/       Terraform for Lambda and CloudFront
+helm/            Helm chart and monitoring settings for Kubernetes (kind)
+loadtest/        load test for the Kubernetes autoscaler
 tests/           feature parity, ONNX parity, split leakage, API tests
 docs/            architecture, decisions, data notes, images
 spike/           the go/no-go check

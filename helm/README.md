@@ -8,7 +8,7 @@ Runs the same image as Docker and Lambda on a local [kind](https://kind.sigs.k8s
 |---|---|---|---|
 | `metrics-server` | `kube-system` | metrics-server | gives the HPA its CPU readings; kind doesn't ship it |
 | `kube-prometheus-stack` | `monitoring` | kube-prometheus-stack, with [`values/monitoring.yaml`](values/monitoring.yaml) | Prometheus and Grafana; scrapes the app's `/metrics` |
-| `pathtrack` | `pathtrack` | [`charts/pathtrack`](charts/pathtrack) | the API: Deployment, Service, HPA |
+| `pathtrack` | `pathtrack` | [`charts/pathtrack`](charts/pathtrack) | the API: Deployment, Service, HPA, and its Grafana dashboard |
 
 ## Deploy
 
@@ -43,25 +43,21 @@ You need Docker (running), kind, kubectl and Helm. Run everything from the repo 
 
 ## See the HPA scale
 
-The HPA keeps average CPU at 60% of each pod's request (250m), with 1 to 5 pods. Watch it in one terminal:
+The HPA keeps average CPU at 60% of each pod's request (250m), with 1 to 5 pods. Start the load test:
+
+```bash
+make loadtest
+```
+
+It starts a Kubernetes Job, [`loadtest/job.yaml`](../loadtest/job.yaml), that runs [`hey`](https://github.com/rakyll/hey) inside the cluster for 5 minutes: up to 120 requests/s in total, split evenly over the `fast`, `slow` and `lossy` examples. Running it again replaces the last run.
+
+Watch the HPA. `REPLICAS` should rise above 1 within a minute or two:
 
 ```bash
 kubectl --context kind-pathtrack -n pathtrack get hpa -w
 ```
 
-In another, send requests from inside the cluster. This goes through the Service, so new pods get a share; a port-forward would send everything to one pod.
-
-```bash
-kubectl --context kind-pathtrack -n pathtrack run load --rm -it --restart=Never \
-  --image=busybox:1.37 -- sh -c \
-  'for i in 1 2 3 4 5 6 7 8; do
-     while true; do wget -q -O /dev/null --post-data= http://pathtrack/predict/example/fast; done &
-   done; wait'
-```
-
-`REPLICAS` should rise within a minute or two. Stop the load with Ctrl-C. If the `load` pod is still there, remove it with `kubectl --context kind-pathtrack -n pathtrack delete pod load`. The HPA waits 5 minutes (the Kubernetes default) before it removes pods.
-
-This is a quick check. The measured load test is `make loadtest`, still to come in plan line 13.
+After the load stops, the HPA waits 5 minutes (the Kubernetes default) before it removes pods. To stop early: `kubectl --context kind-pathtrack -n pathtrack delete job loadtest`.
 
 ## Prometheus and Grafana
 
@@ -73,18 +69,34 @@ kubectl --context kind-pathtrack -n monitoring get secret kube-prometheus-stack-
 kubectl --context kind-pathtrack -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
 ```
 
-Open http://localhost:3000. In **Explore**, this query shows predictions per second for each pod:
-
-```promql
-sum by (pod) (rate(pathtrack_predict_requests_total[1m]))
-```
+Open http://localhost:3000/d/pathtrack. The **PathTrack** dashboard shows requests per second, p50 and p95 inference latency, a histogram of the predicted Mbps, and the pod count. It comes from [`dashboards/pathtrack.json`](charts/pathtrack/dashboards/pathtrack.json) in the chart: to change it, edit that file and run `make deploy-kind`.
 
 Nothing is persisted: metrics and Grafana changes are lost when their pods restart.
+
+## Save the evidence
+
+These go in `docs/images/`. Have the HPA watch and the dashboard open before you run `make loadtest`.
+
+| File | What | When |
+|---|---|---|
+| `hpa-scale-out.png` | the terminal with `kubectl get hpa -w` | once `REPLICAS` is above 1 |
+| `grafana-pathtrack.png` | the PathTrack dashboard, last 15 minutes | near the end of the 5 minutes, while requests are still coming in |
+| `loadtest-output.txt` | `hey`'s summary for each example | after the Job completes, with the commands below |
+
+```bash
+kubectl --context kind-pathtrack -n pathtrack wait --for=condition=complete job/loadtest --timeout=10m
+kubectl --context kind-pathtrack -n pathtrack logs job/loadtest --all-containers --prefix \
+  > docs/images/loadtest-output.txt
+```
+
+In that file, check that every status code is `[200]`.
 
 ## If it fails
 
 - **The HPA target stays `<unknown>`.** Check that metrics-server is running: `kubectl --context kind-pathtrack -n kube-system get deploy metrics-server`.
 - **`ImagePullBackOff` on the `pathtrack` pods.** The image isn't in the cluster, usually because the chart was installed without `make deploy-kind`. The chart's default tag is its `appVersion`, which isn't published to any registry.
+- **The PathTrack dashboard isn't in Grafana.** Check that its ConfigMap exists: `kubectl --context kind-pathtrack -n pathtrack get configmap pathtrack-dashboard`. Grafana can take a minute to load it.
+- **The load test doesn't start or fails.** `kubectl --context kind-pathtrack -n pathtrack describe job loadtest` and `kubectl --context kind-pathtrack -n pathtrack get pods` show why.
 
 ## Remove
 
