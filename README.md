@@ -48,7 +48,7 @@ PathTrack learns the gap. From only the first *T* seconds of the server's TCP an
 - **In this repo:** the data is committed as Parquet in [`data/`](data/), so the notebook and `train.py` run without BigQuery. [`data/README.md`](data/README.md) explains the [query](sql/extract.sql), the sampling and every column.
 
 **Known data quirks:**
-- **Fewer measurements than expected.** The server aims for one every 250 ms, which would be about 40 in a 10-second test. The archive has a median of 27 per full-length test, unevenly spaced. Why is still an open question.
+- **Fewer measurements than expected, mostly on slow connections.** The server aims for one every 250 ms on average, at random gaps of 25 to 625 ms, which would be about 40 in a 10-second test. The archive has a median of 27 per full-length test: 8 for tests under 1 Mbps, and 43 for tests over 500 Mbps. The likely cause is in [M-Lab's server code](https://github.com/m-lab/ndt-server/blob/main/ndt7/download/sender/sender.go): one loop sends the data and records the measurements, so during a slow send one measurement waits and any others that come due are dropped.
 - **Zeros that mean "missing"** and kernel counters that run ahead of the clock: see [docs/data-notes.md](docs/data-notes.md).
 
 ## Approach
@@ -136,7 +136,7 @@ TurboTest also decides test by test when to stop, and measures its error whereve
 
 ## Setup
 
-You need **[uv](https://docs.astral.sh/uv/getting-started/installation/)**. It installs Python 3.12 if you don't have it, then creates the virtual environment from the locked dependencies.
+You need **[uv](https://docs.astral.sh/uv/getting-started/installation/)**. It installs Python 3.12 if you don't have it, then creates the virtual environment from the locked dependencies. `make` is only a shortcut here: without it, run `uv run python -m pathtrack.checksums data` instead of `make data`.
 
 ```bash
 git clone https://github.com/jennasrunbooks/pathtrack.git
