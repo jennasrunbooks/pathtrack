@@ -1,0 +1,12 @@
+# Grafana dashboard. kube-prometheus-stack's Grafana loads every ConfigMap with the
+# grafana_dashboard label, in any namespace. Without Grafana, it does nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-dashboard
+  labels:
+    {{- include "pathtrack.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  pathtrack.json: |-
+    {{- .Files.Get "dashboards/pathtrack.json" | nindent 4 }}

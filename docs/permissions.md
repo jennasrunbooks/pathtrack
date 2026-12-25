@@ -95,7 +95,7 @@ ECR, the Lambda, CloudFront and the certificate have been live since Dec 24, 202
 - **Cost:** no PathTrack budget; the AWS Organization's overall budget covers this account. Every resource is tagged `project = "pathtrack"` and `managed-by = "terraform"`.
 - **State:** in a private, versioned S3 bucket in the same account. Terraform state, saved plans and `*.tfvars` are never committed.
 - **Settings:** from the gitignored `.env` on the host. `make tf-apply` shows the saved plan and asks first, and refuses to run in CI or without a terminal.
-- **kind (Should) (pending, plan line 13):** will run locally on the maintainer's machine only, with nothing exposed publicly.
+- **kind (Should):** runs locally on the maintainer's machine only, with nothing exposed publicly. The API and Grafana are reached through `kubectl port-forward`.
 
 ## Data
 

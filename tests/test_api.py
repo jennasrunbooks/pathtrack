@@ -77,6 +77,13 @@ def test_healthz(client: TestClient) -> None:
     assert r.json() == {"status": "ok", "model_version": None}
 
 
+def test_both_models_run_on_one_thread(client: TestClient) -> None:
+    """ONNX Runtime's default pool spins while idle and wastes the pods' CPU."""
+    service = predict.app.state.service
+    for session in (service.session, service.stop_session):
+        assert session.get_session_options().intra_op_num_threads == 1
+
+
 def test_index_is_the_results_page(client: TestClient) -> None:
     r = client.get("/")
     assert r.status_code == 200
@@ -443,7 +450,8 @@ def test_example_matches_the_training_pipeline(
     assert r.json()["expected_error"] == RESULTS["expected_error"]["2"]
     assert r.json()["model_version"] == RESULTS["model_version"]
 
-    stop = ort.InferenceSession(str(predict.STOP_MODEL_PATH))
+    # Loaded as the API does: the thread count can change the last float32 digit.
+    stop = predict.load_model(predict.STOP_MODEL_PATH)
     assert r.json()["confidence"] == float(train.predict_stop_onnx(stop, X)[0])
     assert r.json()["confidence"] == pytest.approx(confidence, abs=0.005)
     assert r.json()["decision"] == decision
