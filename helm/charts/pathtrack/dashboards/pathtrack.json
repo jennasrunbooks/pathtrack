@@ -119,7 +119,7 @@
       "id": 3,
       "type": "bargauge",
       "title": "Predicted throughput (Mbps)",
-      "description": "Predictions in the selected time range. Each bar is labelled with its bucket's upper limit, in Mbps.",
+      "description": "Predictions in the selected time range, grouped by predicted Mbps. The ranges are the histogram buckets in predict.py.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -140,10 +140,155 @@
             "fixedColor": "blue"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "1.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "up to 1"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "2.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "1–2"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "5.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "2–5"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "10.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "5–10"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "20.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "10–20"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "50.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "20–50"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "100.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "50–100"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "200.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "100–200"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "500.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "200–500"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "1000.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "500–1000"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "2000.0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "1000–2000"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "+Inf"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "over 2000"
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "orientation": "vertical",
+        "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": false,
         "reduceOptions": {
