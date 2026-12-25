@@ -12,7 +12,7 @@ Who and what can do what in PathTrack, the controls that enforce it, and the gap
 | **Implementer agents** | Claude Code in the devcontainer, as machine user `jksprattler-agent` | Push branches, open PRs, comment on and edit issues, write Terraform, Helm and Dockerfiles | Merge; push to `main`; edit `.github/`, `.claude/` or the spec; query BigQuery; use Docker; reach AWS or a cluster; create tags or releases |
 | **QA reviewer** | Claude Code subagent (`.claude/agents/qa-reviewer.md`) | Read files and run checks (`git`, `make`, `uv run`, `gh … view`) | Edit, commit, push, approve |
 | **Planner** | Claude in a claude.ai project | Draft the spec and issues; review PR content that Jenna shares | Touch the repo, run queries, apply infrastructure |
-| **CI** | GitHub Actions in this repo | Lint, test, build the image (no push), validate Terraform and Helm | Deploy; reach AWS or BigQuery |
+| **CI** | GitHub Actions in this repo | Lint, test, build the image, validate Terraform and Helm. From `main` only: push the image to the one ECR repository **(pending: #44)** | Deploy; do anything else in AWS; reach AWS from a pull request; reach BigQuery |
 | **Public** | anyone | Call the service's public endpoints; read the repo | Anything else |
 
 ## Accepted gaps
@@ -69,8 +69,16 @@ The token and git identity come in from the host environment (`GH_TOKEN`, `GIT_A
 `.github/workflows/ci.yaml` runs path-aware jobs (lint, test, docker, terraform, helm) on pull requests and on pushes to `main`. Intended permissions:
 
 - `contents: read` only.
-- No repository secrets and no cloud credentials: the image is built but never pushed, and Terraform runs `validate` and `tflint` only (`init -backend=false`, no plan).
+- No repository secrets and no cloud credentials in this workflow: the image is built but never pushed, and Terraform runs `validate` and `tflint` only (`init -backend=false`, no plan).
 - `ci-ok` is the only required check; it also fails on the `do-not-merge` label.
+
+**Publishing the image (pending: #44).** A separate workflow, `publish-image.yaml`, pushes the image to ECR after a merge to `main` that changes it, or when started by hand on `main`. It's off until the maintainer sets `CI_PUBLISH=true`, applies, and moves the workflow into `.github/` ([steps](../terraform/README.md#publish-from-ci)).
+
+- **Credentials:** no stored AWS keys. GitHub's OIDC token is exchanged for credentials that last 30 minutes. The workflow's permissions are `id-token: write` and `contents: read`.
+- **Who can assume the role:** only workflow runs on this repository's `main` branch. The trust policy matches the token's audience and subject exactly, including the owner and repository IDs. Pull requests, other branches and forks are refused.
+- **What the role can do:** log in to ECR, and push to the one PathTrack repository, which includes reading image manifests there. It can't delete images, change the Lambda or read the Terraform state, and tags are immutable, so it can't replace an image.
+- **Secrets:** `AWS_ECR_ROLE_ARN` and `ECR_REPOSITORY` are names, not credentials. They're stored as secrets so that logs mask them; the account ID is masked too.
+- **What's left to trust:** any workflow on `main` that asks for `id-token: write` could assume the role, so the control is the review of what reaches `main`. A pushed image isn't live until the maintainer deploys it.
 
 ## Runtime
 

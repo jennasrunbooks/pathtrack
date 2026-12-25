@@ -4,7 +4,7 @@ Creates what the live API runs on, in `us-east-1`. The maintainer applies it fro
 
 | Resource | Name | Notes |
 |---|---|---|
-| ECR repository | `pt-ecr-use1-<suffix>` | scan on push, immutable tags, keeps the last 5 images |
+| ECR repository | `pt-ecr-use1-<suffix>` | scan on push, immutable tags, keeps the last 5 images (20 with `CI_PUBLISH`) |
 | Lambda function | `pt-api-use1-<suffix>` | container image, 512 MB, 30 s timeout, reserved concurrency 5 |
 | Function URL | (AWS assigns it) | public, auth `NONE` |
 | Log group | `/aws/lambda/pt-api-use1-<suffix>` | 7-day retention; Lambda's own naming |
@@ -12,8 +12,10 @@ Creates what the live API runs on, in `us-east-1`. The maintainer applies it fro
 | ACM certificate | for `CUSTOM_DOMAIN` | optional; always in `us-east-1` |
 | CloudFront distribution | `pt-cdn-<suffix>` (its comment) | optional; origin is the Function URL |
 | CloudFront cache policy | `pt-page-<suffix>` | optional; caches `/` for 5 minutes |
+| GitHub OIDC provider | `token.actions.githubusercontent.com` | optional; lets GitHub Actions ask for AWS credentials |
+| CI role | `pt-ci-publish-role-<suffix>` | optional; for `main` only, can only push to the ECR repository |
 
-The Lambda, its URL, log group and role exist only when `IMAGE_TAG` is set, because a Lambda function can't be created before its image is in ECR. The last three are for the [custom domain](#custom-domain).
+The Lambda, its URL, log group and role exist only when `IMAGE_TAG` is set, because a Lambda function can't be created before its image is in ECR. The certificate, distribution and cache policy are for the [custom domain](#custom-domain); the last two are for [publishing from CI](#publish-from-ci).
 
 ## Deploy
 
@@ -127,6 +129,53 @@ DNS is at Namecheap, so Terraform prints the records and you add them by hand. T
 - **"Your account must be verified before you can add new CloudFront resources".** AWS sometimes blocks new accounts. Open a support case (Account and billing), and use the Function URL until it's resolved.
 
 To take it down, remove the `pathtrack` record at Namecheap, comment out both settings and apply with the current `IMAGE_TAG`. The Lambda and its URL don't change.
+
+## Publish from CI
+
+Optional: every merge to `main` that changes the image pushes it to ECR, so you can skip `make ecr-push`. Deploying is still step 6 of [Deploy](#deploy). GitHub Actions gets 30-minute credentials through OIDC, and no AWS keys are stored.
+
+1. **IDs.** GitHub puts the owner's and repository's numeric IDs in its token, and the role's trust policy checks them. Print them:
+
+   ```bash
+   gh api repos/jennasrunbooks/pathtrack --jq '"owner \(.owner.id)  repo \(.id)"'
+   ```
+
+   Add them to `.env`, so that every later plan has them:
+
+   ```bash
+   CI_PUBLISH=true
+   GITHUB_OWNER_ID=<owner>
+   GITHUB_REPO_ID=<repo>
+   ```
+
+2. **Apply,** with the tag that's deployed now. The plan should say **4 to add, 0 to change, 1 to destroy**: the OIDC provider, the role, its policy, and the lifecycle policy, which is replaced to go from 5 images to 20 because the AWS provider can't update one. The lifecycle policy must be the only thing destroyed; if anything else is, don't apply. Replacing it deletes no images.
+
+   ```bash
+   make tf-plan tf-apply IMAGE_TAG=<current tag>
+   ```
+
+3. **Secrets.** These go straight from Terraform to GitHub, so the account ID is never printed:
+
+   ```bash
+   AWS_PROFILE=pathtrack terraform -chdir=terraform output -raw ci_publish_role_arn | gh secret set AWS_ECR_ROLE_ARN
+   AWS_PROFILE=pathtrack terraform -chdir=terraform output -raw ci_publish_repository | gh secret set ECR_REPOSITORY
+   ```
+
+4. **Workflow.** Move `docs/proposed-workflows/publish-image.yaml` to `.github/workflows/`, without its `# PROPOSED` line, and merge. That merge doesn't change the image, so start the first run by hand:
+
+   ```bash
+   gh workflow run publish-image.yaml --ref main
+   ```
+
+5. **Deploy.** The run's summary shows the tag and the deploy command.
+
+**Tags** are `<commit>-<architecture>`, the same as `make ecr-push`. If the tag is already in ECR, the run pushes nothing.
+
+**Don't let the live image expire.** ECR deletes the oldest images beyond the last 20, even one that's in use, and the Lambda fails if its image is deleted. Deploy a recent image before 20 newer ones are published. Setting `CI_PUBLISH` back to `false` replaces the lifecycle policy again, with a limit of 5, and ECR then deletes the older images: deploy one of the newest 5 first.
+
+**If you change `LAMBDA_ARCH`,** also change `ARCH` and `runs-on` in the workflow.
+
+**If AWS refuses the role** (`Not authorized to perform sts:AssumeRoleWithWebIdentity`), check that both IDs are right and that the run was on `main`.
 
 ## Settings you might need to change
 

@@ -10,17 +10,23 @@ resource "aws_ecr_repository" "api" {
   }
 }
 
+# Lambda fails if its image is deleted, so the image in use must not expire. With
+# CI publishing on merges, not only before a deploy, that takes more room.
+locals {
+  images_kept = var.ci_publish ? 20 : 5
+}
+
 resource "aws_ecr_lifecycle_policy" "api" {
   repository = aws_ecr_repository.api.name
 
   policy = jsonencode({
     rules = [{
       rulePriority = 1
-      description  = "Keep the last 5 images"
+      description  = "Keep the last ${local.images_kept} images"
       selection = {
         tagStatus   = "any"
         countType   = "imageCountMoreThan"
-        countNumber = 5
+        countNumber = local.images_kept
       }
       action = { type = "expire" }
     }]

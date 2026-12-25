@@ -79,3 +79,37 @@ variable "certificate_issued" {
   default     = false
   nullable    = false
 }
+
+variable "ci_publish" {
+  description = "Let GitHub Actions on main push images to ECR: adds the GitHub OIDC provider and a push-only role, and keeps 20 images instead of 5."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.ci_publish || (var.github_owner_id != null && var.github_repo_id != null)
+    error_message = "ci_publish needs github_owner_id and github_repo_id."
+  }
+}
+
+variable "github_owner_id" {
+  description = "Numeric GitHub ID of the repository's owner, for the CI role's trust policy."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_owner_id == null || can(regex("^[0-9]+$", var.github_owner_id))
+    error_message = "github_owner_id must be null or digits only."
+  }
+}
+
+variable "github_repo_id" {
+  description = "Numeric GitHub ID of the repository, for the CI role's trust policy."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_repo_id == null || can(regex("^[0-9]+$", var.github_repo_id))
+    error_message = "github_repo_id must be null or digits only."
+  }
+}
