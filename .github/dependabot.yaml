@@ -54,6 +54,12 @@ updates:
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
+    # Stay on Python 3.12 (.python-version, pyproject.toml). Patch updates to the
+    # service's base image still come through; the devcontainer's tag has none.
+    ignore:
+      - dependency-name: devcontainers/python
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
 
   # Terraform providers in terraform/ (plan line 12).
   - package-ecosystem: terraform
