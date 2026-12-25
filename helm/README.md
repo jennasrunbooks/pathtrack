@@ -49,7 +49,7 @@ The HPA keeps average CPU at 60% of each pod's request (250m), with 1 to 5 pods.
 make loadtest
 ```
 
-It starts a Kubernetes Job, [`loadtest/job.yaml`](../loadtest/job.yaml), that runs [`hey`](https://github.com/rakyll/hey) inside the cluster for 5 minutes: up to 120 requests/s in total, split evenly over the `fast`, `slow` and `lossy` examples. Running it again replaces the last run.
+It starts a Kubernetes Job, [`loadtest/job.yaml`](../loadtest/job.yaml), that runs [k6](https://grafana.com/docs/k6/latest/) inside the cluster for 5 minutes: 120 requests/s in total, split evenly over the `fast`, `slow` and `lossy` examples. To change the rate, edit `RATE` in [`loadtest/loadtest.js`](../loadtest/loadtest.js). Running it again replaces the last run.
 
 Watch the HPA. `REPLICAS` should rise above 1 within a minute or two:
 
@@ -81,15 +81,19 @@ These go in `docs/images/`. Have the HPA watch and the dashboard open before you
 |---|---|---|
 | `hpa-scale-out.png` | the terminal with `kubectl get hpa -w` | once `REPLICAS` is above 1 |
 | `grafana-pathtrack.png` | the PathTrack dashboard, last 15 minutes | near the end of the 5 minutes, while requests are still coming in |
-| `loadtest-output.txt` | `hey`'s summary for each example | after the Job completes, with the commands below |
+| `loadtest-output.txt` | k6's summary | with the first command below |
 
 ```bash
-kubectl --context kind-pathtrack -n pathtrack wait --for=condition=complete job/loadtest --timeout=10m
-kubectl --context kind-pathtrack -n pathtrack logs job/loadtest --all-containers --prefix \
-  > docs/images/loadtest-output.txt
+kubectl --context kind-pathtrack -n pathtrack logs -f job/loadtest > docs/images/loadtest-output.txt
+kubectl --context kind-pathtrack -n pathtrack get job loadtest
 ```
 
-In that file, check that every status code is `[200]`.
+The first command waits until k6 exits, whether the run passed or failed. If it says the container is waiting to start, the k6 image is still downloading: try again in a few seconds. The second shows the result:
+
+- **`Complete`:** fewer than 1% of requests failed.
+- **`Failed`:** 1% or more failed, or k6 couldn't run. The end of the output file says which.
+
+In the summary, `http_req_duration` has the p95 latency. It has no pass mark, because the first pod is meant to be overloaded. `dropped_iterations` counts requests k6 skipped because 60 were already in flight; expect some until the new pods are ready.
 
 ## If it fails
 

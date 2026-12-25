@@ -1,8 +1,6 @@
-# Load test: pushes the pods' CPU past the HPA's 60% target, so it adds pods.
-# `make loadtest` starts it on the kind cluster; steps in helm/README.md.
-#
-# It runs inside the cluster and calls the Service. A `kubectl port-forward` would
-# send everything to one pod.
+# Runs loadtest.js with k6, inside the cluster: a `kubectl port-forward` would send
+# everything to one pod. `make loadtest` creates the `loadtest` ConfigMap from the
+# script, then this Job; steps in helm/README.md.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -22,41 +20,33 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 65534
-        runAsGroup: 65534
+        runAsUser: 12345 # the k6 image's USER
+        runAsGroup: 12345
         seccompProfile:
           type: RuntimeDefault
-      # One container per bundled example, so the predicted-Mbps histogram gets
-      # three different values. Each sends at most 40 requests/s (4 workers, 10/s
-      # each) for 5 minutes.
-      #
-      # -disable-keepalive: a Service picks a pod per connection, not per request.
-      # With reused connections, new pods would get no traffic.
       containers:
-        - name: fast
-          # hey has no official image. This community build has amd64 and arm64,
-          # and the digest fixes its contents.
-          image: ahmadalsajid/hey-docker:alpine3.20-go1.22@sha256:088c58e007aff21ff825e63e4100d97246c56d402977604b0e33cac91e3a240a
-          args: [-z, 5m, -c, "4", -q, "10", -m, POST, -disable-keepalive, "http://pathtrack/predict/example/fast"]
-          resources: &resources
+        - name: k6
+          # The digest covers amd64 and arm64.
+          image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+          # --quiet leaves out the progress bar; the summary is still printed.
+          args: [run, --quiet, --no-usage-report, /scripts/loadtest.js]
+          resources:
             requests:
-              cpu: 50m
-              memory: 32Mi
-            limits:
-              cpu: 500m
+              cpu: 100m
               memory: 128Mi
-          securityContext: &securityContext
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-        - name: slow
-          image: ahmadalsajid/hey-docker:alpine3.20-go1.22@sha256:088c58e007aff21ff825e63e4100d97246c56d402977604b0e33cac91e3a240a
-          args: [-z, 5m, -c, "4", -q, "10", -m, POST, -disable-keepalive, "http://pathtrack/predict/example/slow"]
-          resources: *resources
-          securityContext: *securityContext
-        - name: lossy
-          image: ahmadalsajid/hey-docker:alpine3.20-go1.22@sha256:088c58e007aff21ff825e63e4100d97246c56d402977604b0e33cac91e3a240a
-          args: [-z, 5m, -c, "4", -q, "10", -m, POST, -disable-keepalive, "http://pathtrack/predict/example/lossy"]
-          resources: *resources
-          securityContext: *securityContext
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: loadtest

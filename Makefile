@@ -266,12 +266,15 @@ loadtest: ## Start the 5-minute load test that makes the HPA add pods (host only
 	@set -euo pipefail; \
 	k="kubectl --context $(KUBE_CONTEXT) -n pathtrack"; \
 	$$k delete job loadtest --ignore-not-found; \
+	$$k create configmap loadtest --from-file=loadtest/loadtest.js \
+		--dry-run=client -o yaml | $$k apply -f -; \
 	$$k apply -f loadtest/job.yaml; \
 	echo "Started: 5 minutes of load. Watch the HPA add pods:"; \
 	echo "  $$k get hpa -w"; \
-	echo "When it's done, save the results:"; \
-	echo "  $$k wait --for=condition=complete job/loadtest --timeout=10m"; \
-	echo "  $$k logs job/loadtest --all-containers --prefix > docs/images/loadtest-output.txt"
+	echo "Save the results. This waits for the run to end, passed or failed:"; \
+	echo "  $$k logs -f job/loadtest > docs/images/loadtest-output.txt"; \
+	echo "Then see which it was:"; \
+	echo "  $$k get job loadtest"
 
 down: ## Delete the kind cluster and everything in it (host only)
 	kind delete cluster --name $(KIND_CLUSTER)
