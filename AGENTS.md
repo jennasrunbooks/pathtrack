@@ -59,7 +59,7 @@ PathTrack is a DataTalksClub ML Zoomcamp 2026 capstone project.
 | Lint / types | Ruff (lint + format), basedpyright (reads `[tool.pyright]`) | settings in `pyproject.toml` |
 | Container | Docker; one image for local, Lambda (AWS Lambda Web Adapter) and Kubernetes | `Dockerfile` |
 | Cloud | AWS `us-east-1`: Lambda + Function URL + ECR, CloudFront + ACM (Should), Terraform | `terraform/` |
-| Kubernetes (Should) | kind, Helm (plain; no Helmfile), metrics-server, kube-prometheus-stack, `hey` or k6 for the load test | `helm/`, `loadtest/` |
+| Kubernetes (Should) | kind, Helm (plain; no Helmfile), metrics-server, kube-prometheus-stack, k6 for the load test | `helm/`, `loadtest/` |
 | CI | GitHub Actions (path-aware jobs + `ci-ok` gate), Dependabot | `.github/` (human-edited only) |
 | Dev environment | Devcontainer (rootless, `--cap-drop=ALL`, no Docker, no Google, AWS or cluster credentials) | `.devcontainer/` |
 
