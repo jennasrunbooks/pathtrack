@@ -206,3 +206,21 @@ This changes the "Settings" and cost parts of the Dec 13 entry.
 - **Live at https://pathtrack.jennasrunbooks.com:** CloudFront and an ACM certificate in front of the Lambda Function URL. The hard gate was Dec 26.
 - **Latency, measured once each against the Function URL, from the maintainer's Mac:** 2.5 s for the first request after idle (`/healthz`), 0.17 s warm (`/predict/example/fast`).
 - **The live predictions match `examples/README.md`:** `fast` returns 404.53 Mbps and `stop`.
+
+## 2026-12-25: One ONNX Runtime thread per model; load test with k6 (plan line 13)
+
+- **Decision:** `predict.py` loads both models with `intra_op_num_threads = 1`.
+- **Why:** by default ONNX Runtime starts a thread per core, and they spin while they wait for work. Each prediction is one row and takes under 1 ms, so the extra threads only burn CPU.
+- **Found by the load test,** not the unit tests: predictions were right, but CPU was far too high. Same load both times (120 requests/s for 5 minutes, kind on the maintainer's Mac):
+
+  | | Default threads | One thread |
+  |---|---|---|
+  | Pods | 5 (the maximum) | 3 |
+  | CPU, against the 60% target | about 390% | about 52% |
+  | CPU per request, estimated from the HPA figures | about 40 ms | about 3 ms |
+  | Requests completed / skipped by k6 / failed | 32,496 / 3,504 / 0 | 36,000 / 0 / 0 |
+  | p95 response time | 365 ms | 5.2 ms |
+
+  Only the second run's files are in `docs/images/`.
+- **k6, not `hey`:** k6 has an official image, holds a steady request rate when the API slows down, and fails the run if 1% or more of requests fail.
+- **Not claimed:** production capacity. The app and the load ran on one laptop, repeating three bundled examples.
