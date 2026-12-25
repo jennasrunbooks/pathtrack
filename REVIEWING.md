@@ -178,6 +178,7 @@ Errors are median relative errors at T = 1 / 2 / 3 s, from `web/results.json`.
 | Stopping when the API says `stop`, test week | `uv run python train.py` | saves 76.5% of bytes; 33.9% of stopped tests are off by more than 15% |
 | Tests | `uv run pytest` | 206 passed |
 | Lambda cold start / warm latency | `curl -w '%{time_total}'` | 2.5 s / 0.17 s ([measured once each](docs/decisions.md#2026-12-24-the-api-is-live-plan-line-12)) |
+| Kubernetes load test: 120 requests/s for 5 min, on a local kind cluster on one Mac | [k6 output](docs/images/loadtest-output.txt), [HPA screenshot](docs/images/hpa-scale-out.png) | 1 → 3 pods, then back to 1; CPU near 52% (target 60%); 36,000 requests, none failed or skipped; p95 5.2 ms |
 
 The unseen networks are easier for the baseline too, so compare the two within the same set.
 

@@ -239,7 +239,15 @@ make loadtest              # 5 minutes of load, to make the autoscaler add pods
 make down                  # deletes the cluster
 ```
 
-**The autoscaler adding pods during the load test** ([k6 output](docs/images/loadtest-output.txt)):
+**Under load, the autoscaler went from 1 to 3 pods,** and back to 1 after the load stopped. The load test sent 120 requests/s for 5 minutes ([k6 output](docs/images/loadtest-output.txt)):
+
+- **CPU** settled near 52%, against the 60% target.
+- **Requests:** 36,000, with none failed or skipped.
+- **p95 latency:** 5.2 ms.
+
+This ran on a local kind cluster on one Mac, so it shows autoscaling, not production capacity.
+
+**The first run found a bug.** ONNX Runtime's idle threads kept 5 pods near 390% CPU, with a p95 latency of 365 ms. Setting one thread per model fixed it.
 
 ![Terminal output of kubectl get hpa -w: replicas rise as CPU passes the 60% target](docs/images/hpa-scale-out.png)
 
