@@ -148,7 +148,7 @@ Optional: every merge to `main` that changes the image pushes it to ECR, so you 
    GITHUB_REPO_ID=<repo>
    ```
 
-2. **Apply,** with the tag that's deployed now. The plan should add the OIDC provider, the role, its policy and two outputs, and change the lifecycle policy from 5 images to 20. Nothing else should change.
+2. **Apply,** with the tag that's deployed now. The plan should say **4 to add, 0 to change, 1 to destroy**: the OIDC provider, the role, its policy, and the lifecycle policy, which is replaced to go from 5 images to 20 because the AWS provider can't update one. The lifecycle policy must be the only thing destroyed; if anything else is, don't apply. Replacing it deletes no images.
 
    ```bash
    make tf-plan tf-apply IMAGE_TAG=<current tag>
@@ -171,7 +171,7 @@ Optional: every merge to `main` that changes the image pushes it to ECR, so you 
 
 **Tags** are `<commit>-<architecture>`, the same as `make ecr-push`. If the tag is already in ECR, the run pushes nothing.
 
-**Don't let the live image expire.** ECR deletes the oldest images beyond the last 20, even one that's in use, and the Lambda fails if its image is deleted. Deploy a recent image before 20 newer ones are published. Before setting `CI_PUBLISH` back to `false`, deploy one of the newest 5, because the limit drops to 5 again.
+**Don't let the live image expire.** ECR deletes the oldest images beyond the last 20, even one that's in use, and the Lambda fails if its image is deleted. Deploy a recent image before 20 newer ones are published. Setting `CI_PUBLISH` back to `false` replaces the lifecycle policy again, with a limit of 5, and ECR then deletes the older images: deploy one of the newest 5 first.
 
 **If you change `LAMBDA_ARCH`,** also change `ARCH` and `runs-on` in the workflow.
 
