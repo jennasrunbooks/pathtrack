@@ -51,7 +51,7 @@ variable "lambda_memory_mb" {
 }
 
 variable "reserved_concurrency" {
-  description = "Most copies of the function that can run at once, which caps cost. -1 reserves nothing, for accounts whose concurrency limit is too low to allow a reservation."
+  description = "Most copies of the function that can run at once, which caps compute. -1 reserves nothing, for accounts whose concurrency limit is too low to allow a reservation."
   type        = number
   default     = 5
   nullable    = false

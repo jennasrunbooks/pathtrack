@@ -21,7 +21,7 @@ Risks we know about and accept, with what limits each one.
 
 | Gap | Why we accept it | What limits it |
 |---|---|---|
-| **The Lambda Function URL is reachable without CloudFront.** Auth is `NONE` | Restricting it to CloudFront (Origin Access Control + IAM auth) would need a signed payload hash on every `POST /predict` and break the plain `curl` demo | Reserved concurrency 5 caps cost (or the account's own concurrency limit, see [Hosting](#hosting)); the AWS Organization's overall budget covers this account; the service holds no secrets or user data (decision of 2026-12-12) |
+| **The Lambda Function URL is reachable without CloudFront.** Auth is `NONE` | Restricting it to CloudFront (Origin Access Control + IAM auth) would need a signed payload hash on every `POST /predict` and break the plain `curl` demo | Reserved concurrency 5 caps compute, not data transfer or logs (or the account's own concurrency limit, see [Hosting](#hosting)); the AWS Organization's overall budget covers this account; the service holds no secrets or user data (decision of 2026-12-12) |
 | **The devcontainer has open outbound network access** | `uv` needs PyPI and the PyTorch CPU index; `tflint --init` downloads its pinned AWS ruleset | No credentials in the container besides the repo-scoped GitHub token; rootless, all capabilities dropped; AGENTS.md forbids running downloaded binaries (hard rule 10) |
 | **Agents can push to any branch except `main`** | The fine-grained token can't be scoped per branch, and each agent needs its own working branches | The `main` ruleset (see [GitHub settings](#github-settings)): every change reaches `main` only through an approved PR that Jenna merges |
 | **The maintainer can push directly to `main`** | Admin access, kept for docs and small fixes | Code changes go through a PR and CI by convention |
@@ -88,7 +88,7 @@ ECR, the Lambda, CloudFront and the certificate have been live since Dec 24, 202
 - **Lambda:** the container image from a `pt-` ECR repository, 512 MB, Function URL with auth `NONE`, reserved concurrency 5, 7-day log retention.
   - **Who can invoke it:** anyone, through the Function URL only. The function's policy allows `lambda:InvokeFunctionUrl`, and `lambda:InvokeFunction` only for calls that come through the URL.
   - **What it can do in AWS:** write its own logs. Its role has AWS's basic logging policy and nothing else.
-  - **Reserved concurrency can be unset** (`RESERVED_CONCURRENCY=-1`). A new AWS account often has a concurrency limit of 10, and AWS then rejects any reservation. The account limit of 10 caps cost in that case.
+  - **Reserved concurrency can be unset** (`RESERVED_CONCURRENCY=-1`). A new AWS account often has a concurrency limit of 10, and AWS then rejects any reservation. The account limit of 10 caps compute in that case.
 - **CloudFront + ACM (Should):** `pathtrack.jennasrunbooks.com`, all HTTP methods allowed, HTTP redirected to HTTPS, caching off for everything except `/` (5 minutes). DNS is at Namecheap, maintained by hand.
   - **It isn't an access control.** The Function URL stays public next to it (see [Accepted gaps](#accepted-gaps)), and both share the same concurrency cap.
   - **Off by default:** it exists only when `CUSTOM_DOMAIN` and `CERTIFICATE_ISSUED` are set in `.env`.

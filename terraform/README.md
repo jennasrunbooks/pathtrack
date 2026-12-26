@@ -151,11 +151,11 @@ A new AWS account often has a concurrency limit of 10, and AWS then rejects any 
 make tf-plan tf-apply RESERVED_CONCURRENCY=-1 IMAGE_TAG=<tag>
 ```
 
-The account's limit of 10 then caps cost instead. If AWS raises that limit later, go back to 5.
+The account's limit of 10 then caps compute instead. If AWS raises that limit later, go back to 5.
 
 ## Cost
 
-There's no budget here: the AWS Organization's overall budget covers this account. Reserved concurrency limits how much the public URL can spend.
+There's no budget here: the AWS Organization's overall budget covers this account. Reserved concurrency limits how much compute the public URL can use. Data transfer, logs and CloudFront are extra.
 
 ## If requests return 403
 

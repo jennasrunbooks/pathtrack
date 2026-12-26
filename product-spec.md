@@ -315,7 +315,7 @@ MdRE at T = 1 / 2 / 3 s for every model, on the test split and the ASN hold-out 
   - Namecheap CNAME `pathtrack` → the distribution's `*.cloudfront.net` name.
   - Cost: about $0 (free public certificate; traffic within CloudFront's monthly free allowance).
   - **The raw Function URL stays the Must-tier test URL and the fallback.** It doesn't depend on certificate validation or DNS propagation.
-  - **Accepted gap:** the Function URL keeps auth `NONE`, so it's also reachable without CloudFront. Restricting it to CloudFront (Origin Access Control + IAM auth) would require a signed payload hash on every `POST /predict`, which breaks the plain `curl` demo. The concurrency cap limits the cost; recorded in `docs/permissions.md`.
+  - **Accepted gap:** the Function URL keeps auth `NONE`, so it's also reachable without CloudFront. Restricting it to CloudFront (Origin Access Control + IAM auth) would require a signed payload hash on every `POST /predict`, which breaks the plain `curl` demo. The concurrency cap limits the compute cost, not data transfer; recorded in `docs/permissions.md`.
 
 ---
 
