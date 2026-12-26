@@ -117,7 +117,7 @@ One row per download test, from `measurement-lab.ndt.ndt7` (field paths checked 
 
 Figures are from the full extract (Oct 26–Nov 22, 112,000 tests, checked Dec 14). Where the Dec 11 sample of 1,000 tests from 2025-06-01 (Section 3.5) differed, its figure is given in brackets.
 
-- **Fewer snapshots than the spec suggests.** The server aims for one every 250 ms on average (25–625 ms), but the archive holds a median of **27 per full-length test**, about 2.7 per second (sample: 17, 2.32 per second). Median gap 255 ms, p90 625 ms (sample: 299 and 651 ms). Some snapshots seem not to be saved; the cause isn't verified. **Consequence:** features use the raw, unevenly spaced snapshots with Δt as an input, not a fixed resampling grid.
+- **Fewer snapshots than the spec suggests.** The server aims for one every 250 ms on average (25–625 ms), but the archive holds a median of **27 per full-length test**, about 2.7 per second (sample: 17, 2.32 per second). Median gap 255 ms, p90 625 ms (sample: 299 and 651 ms). Slow tests have the fewest: a median of 8 under 1 Mbps, against 43 over 500 Mbps. The likely cause is that the server sends data and records snapshots in one loop, so snapshots that come due during a slow send are dropped (docs/decisions.md, Dec 25). **Consequence:** features use the raw, unevenly spaced snapshots with Δt as an input, not a fixed resampling grid.
 - **Thin first second.** Median 3 snapshots at or before 1 s; 66% of tests have 3 or more (sample: 55%). Tests with fewer than 2 snapshots at or before T are excluded **at that T only**: 8.8%, 1.0% and 0.5% at T = 1, 2, 3 s. The share excluded is reported for each T.
 - **Tests already over at T** (final `ElapsedTime` ≤ T) are also excluded at that T, since there's nothing left to predict, and counted separately: 26, 209 and 2,149 tests at T = 1, 2, 3 s, all fast early exits.
 - **Short tests.** In the sample, 42.5% of tests were short: median 4.5 s, 15 Mbps, 7.5 MB, and only 50 of 425 were the 250 MB early exit.
@@ -469,8 +469,8 @@ pathtrack/                  # repo root (jennasrunbooks/pathtrack)
 | 12 | M (+S) | **Lambda deploy** | Terraform in `terraform/` (`us-east-1`; `pt-` ECR, Lambda, Function URL, logs); Jenna applies; live Function URL; screenshot. **Hard gate:** working by Sat Dec 26. **S:** ACM certificate + CloudFront + Namecheap CNAMEs for `pathtrack.jennasrunbooks.com` | Sat Dec 26 | Done (Dec 24) |
 | 13 | S | Kubernetes | Helm chart + HPA + probes + resources on kind; metrics-server; kube-prometheus-stack and a Grafana panel; `make deploy-kind` (plain Helm, pinned versions); load test showing scale-out; screenshots. **Cut** if not working by Mon Dec 28 | Mon Dec 28 | Done (Dec 25) |
 | 14 | M | README + review path | README (problem, data + citation, EDA, results table, how to run, rubric map); `REVIEWING.md` (one-call demo first); `web/index.html`; `docs/architecture.md` | Fri Jan 1 | Done (Dec 24) |
-| 15 | M | Reproducibility check | Fresh clone in a new devcontainer: `make data` → notebook → `train.py` → `predict.py` → Docker → live URL; fix what breaks | Sun Jan 3 | ☐ |
-| 16 | M | **Submit** | On `main`: `git tag -a capstone1-submission -m "ML Zoomcamp 2026 capstone 1 submission"`, push, publish a release; submit the tag URL | **Mon Jan 4, before 23:00 UTC** | ☐ |
+| 15 | M | Reproducibility check | Fresh clone in a new devcontainer: `make data` → notebook → `train.py` → `predict.py` → Docker → live URL; fix what breaks | Sun Jan 3 | Done (Dec 25) |
+| 16 | M | **Submit** | On `main`: `git tag -a capstone1-submission -m "ML Zoomcamp 2026 capstone 1 submission"`, push, publish a release; submit the repo URL and the tagged commit's ID in the course form | **Mon Jan 4, before 23:00 UTC** | ☐ |
 | 17 | M | Peer reviews | 3 reviews (Jenna) | Mon Jan 11 | ☐ |
 
 **If line 7's gate or line 12's gate slips by more than 2 days,** switch the target to Capstone 2 (Jan 18), keep the same order of work, and say so in `docs/decisions.md`.

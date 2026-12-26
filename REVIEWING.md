@@ -4,7 +4,7 @@ This guide is for peer reviewers of the ML Zoomcamp 2026 capstone. It maps each 
 
 **You don't need** a cloud account, Google BigQuery or a GPU. The data the notebook and `train.py` use is committed to the repo. Docker is only needed if you check containerization.
 
-**Reviewing the submitted version.** The commit submitted on Jan 4, 2027 is tagged `capstone1-submission` and published as a [release](https://github.com/jennasrunbooks/pathtrack/releases/tag/capstone1-submission). To browse it, open [the tag](https://github.com/jennasrunbooks/pathtrack/tree/capstone1-submission). To run it:
+**Reviewing the submitted version.** The submitted commit is tagged `capstone1-submission` and published as a [release](https://github.com/jennasrunbooks/pathtrack/releases/tag/capstone1-submission). To browse it, open [the tag](https://github.com/jennasrunbooks/pathtrack/tree/capstone1-submission). To run it:
 
 ```bash
 git clone https://github.com/jennasrunbooks/pathtrack.git

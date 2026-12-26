@@ -224,3 +224,15 @@ This changes the "Settings" and cost parts of the Dec 13 entry.
   Only the second run's files are in `docs/images/`.
 - **k6, not `hey`:** k6 has an official image, holds a steady request rate when the API slows down, and fails the run if 1% or more of requests fail.
 - **Not claimed:** production capacity. The app and the load ran on one laptop, repeating three bundled examples.
+
+## 2026-12-25: Why the archive has fewer snapshots than expected
+
+- **Answer to an open question from the data notes:** the ndt7 server aims for a snapshot every 250 ms on average, about 40 in 10 s, but the archive has a median of 27 per full-length test.
+- **Likely cause, from M-Lab's source:** one loop in [`sender.go`](https://github.com/m-lab/ndt-server/blob/main/ndt7/download/sender/sender.go) both sends the data and saves the snapshots. During a slow send, one snapshot waits for the loop, and the [timer](https://github.com/m-lab/go/blob/main/memoryless/memoryless.go) drops any others that come due. The uneven spacing is by design: random gaps of 25 to 625 ms.
+- **Our data fits that:** median snapshots per full-length test (at least 9 s) by final speed: 8 under 1 Mbps, 15 at 3–10, 29 at 30–100, 43 over 500. Inferred from the code and this pattern, not confirmed by M-Lab.
+- **No change to the model.** It already takes unevenly spaced snapshots. Fewer snapshots may be part of why slow tests are harder to predict; not tested.
+
+## 2026-12-25: ONNX Runtime telemetry off in the image
+
+- **Decision:** the `Dockerfile` sets `ORT_DISABLE_TELEMETRY=1`. ONNX Runtime 1.32.0 sends telemetry to Microsoft by default, and a public API shouldn't do that without us choosing it.
+- **Covers** Docker, Lambda and kind, not a local `uv run`.
