@@ -3,9 +3,9 @@
 [![CI](https://github.com/jennasrunbooks/pathtrack/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/jennasrunbooks/pathtrack/actions/workflows/ci.yaml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-PathTrack watches the first second of an internet speed test and predicts its final throughput, letting the test stop early and save most of the bytes it would have sent.
+PathTrack watches the first 1–3 seconds of an internet speed test, predicts its final throughput, and says whether the test can stop early.
 
-After 1 second, its median error is **21%**, against 37% for simply reading off the throughput so far. After 2 seconds it's 13% against 20%. (Test week, Nov 16–22, 2026.)
+After 1 second, its median error is **21%**, against 37% for simply reading off the throughput so far. After 2 seconds it's 13% against 20%. Following its stop advice saves 76% of the data, though about a third of those stops are more than 15% off. (Test week, Nov 16–22, 2026.)
 
 **Live:** https://pathtrack.jennasrunbooks.com, with API docs at [`/docs`](https://pathtrack.jennasrunbooks.com/docs). Try it:
 
