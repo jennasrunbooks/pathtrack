@@ -15,6 +15,8 @@ curl -s -X POST https://pathtrack.jennasrunbooks.com/predict/example/fast
 
 Reviewing for the [2026 ML Zoomcamp](https://github.com/DataTalksClub/machine-learning-zoomcamp) course? Start with [REVIEWING.md](REVIEWING.md). It has a one-command demo and a 5-minute path.
 
+**Read more:** [An XGBoost Model on AWS Lambda Without XGBoost: ONNX on arm64](https://blog.jennasrunbooks.com/an-xgboost-model-on-aws-lambda-without-xgboost-onnx-on-arm64), a blog post on how the model is exported, checked and served.
+
 ---
 
 ## Problem
